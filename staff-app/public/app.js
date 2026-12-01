@@ -1493,7 +1493,75 @@ function expenseForm(data) {
         ${fileField({ id: "expenseAdditionalDocuments", label: "staff.expense.otherDocuments", group: "expense-additional", accept: EXPENSE_FILE_ACCEPT, multiple: true, hint: "staff.expense.otherDocumentsHint" })}
       </div>
     </section>
+
+    ${expenseSigningSection()}
   `;
+}
+
+function expenseSigningSection() {
+  const id = state.editingId;
+  const required = state.session?.expensePolicy?.rules?.requireSignedContainer === true;
+  return `
+    <section class="staff-form-section staff-signing-section">
+      <div class="staff-form-section-heading">
+        <span>04</span>
+        <div>
+          <h2>${escapeHtml(t("staff.expense.signingSection"))}</h2>
+          <p>${escapeHtml(t("staff.expense.signingSectionText"))}</p>
+        </div>
+      </div>
+      <ol class="staff-signing-steps">
+        ${[1, 2, 3, 4].map((step) => `<li>${escapeHtml(t(`staff.expense.signingStep${step}`))}</li>`).join("")}
+      </ol>
+      <p class="staff-signing-note">${escapeHtml(t(required ? "staff.expense.signingRequired" : "staff.expense.signingOptional"))}</p>
+      <div class="staff-signing-actions">
+        ${id
+          ? `<a class="staff-button staff-button--secondary" href="/api/staff/submissions/${encodeURIComponent(id)}/signing-container" download>
+               <span aria-hidden="true">↓</span><span>${escapeHtml(t("staff.expense.signingDownload"))}</span>
+             </a>`
+          : `<small>${escapeHtml(t("staff.expense.signingSaveFirst"))}</small>`}
+      </div>
+      <div class="staff-form-grid">
+        ${fileField({ id: "expenseSignedContainer", label: "staff.expense.signedContainer", group: "expense-signed", accept: ".asice,application/vnd.etsi.asic-e+zip", hint: "staff.expense.signedContainerHint" })}
+      </div>
+      <div id="expenseSigningStatus" class="staff-signing-status" role="status" aria-live="polite"></div>
+    </section>
+  `;
+}
+
+// Shows the structural check of the newest uploaded container. Wording never
+// claims that a signature is valid.
+async function refreshExpenseSigningStatus() {
+  const target = document.getElementById("expenseSigningStatus");
+  if (!target || !state.editingId) return;
+  try {
+    const result = await api.expenseSigningStatus(state.editingId);
+    target.replaceChildren();
+    const name = document.createElement("small");
+    name.textContent = t("staff.expense.signingContainerName", { name: result.containerName });
+    const line = document.createElement("strong");
+    if (result.status === "structure_ok") {
+      line.textContent = t("staff.expense.signingStatusOk", { count: result.signatureCount });
+      target.dataset.state = "ok";
+      target.append(line, name);
+    } else if (result.status === "issues") {
+      line.textContent = t("staff.expense.signingStatusIssues");
+      const list = document.createElement("ul");
+      for (const issue of result.issues || []) {
+        const item = document.createElement("li");
+        item.textContent = issue.message;
+        list.append(item);
+      }
+      target.dataset.state = "issues";
+      target.append(line, list, name);
+    } else {
+      line.textContent = t("staff.expense.signingStatusMissing");
+      target.dataset.state = "missing";
+      target.append(line, name);
+    }
+  } catch {
+    target.replaceChildren();
+  }
 }
 
 function updateExpenseRecipientDetails() {
@@ -1671,6 +1739,7 @@ function renderForm(type, record = null) {
   updateLiveTotals();
   focusMain();
   applyFormValidationIssues(type);
+  if (type === "expense") refreshExpenseSigningStatus();
 }
 
 function inputValue(id) {

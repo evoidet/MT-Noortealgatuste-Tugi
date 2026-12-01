@@ -47,6 +47,11 @@ const server = createServer(async (req, res) => {
       { code: 'O01', name: 'Organisatsiooni üldtegevus ja areng', label: 'O01 – Organisatsiooni üldtegevus ja areng' },
     ] } });
   if (path === '/api/staff/submissions') return json({ items: [draft] });
+  if (path === `/api/staff/submissions/${id}/signing-status`) return json({
+    status: 'issues', containerName: 'kuluaruanne_ka-6f1d2c3b_ooaar_oie.asice', signatureCount: 1,
+    signatureValidity: 'not_verified', required: false,
+    issues: [{ code: 'REPORT_CHANGED', message: 'Konteineris olev kuluaruanne ei vasta praegusele aruandele. Lae komplekt uuesti alla ja allkirjasta uuesti.' }],
+  });
   if (path === `/api/staff/submissions/${id}`) {
     if (req.method === 'PATCH') {
       const chunks = [];
@@ -93,6 +98,13 @@ try {
     assert.equal(await rows.nth(0).locator('[data-expense-link="payment"]:checked').count(), 1);
     assert.equal(await rows.nth(1).locator('[data-expense-link]:checked').count(), 0);
     assert.equal(await rows.nth(0).locator('input[type="file"]').count(), 2);
+    // Signing section: instructions, download link and the structural status.
+    const signing = page.locator('.staff-signing-section');
+    assert.equal(await signing.locator('.staff-signing-steps li').count(), 4);
+    assert.match(await signing.locator('a[download]').getAttribute('href'), new RegExp(`/submissions/${id}/signing-container$`));
+    await page.locator('#expenseSigningStatus[data-state="issues"]').waitFor();
+    assert.match(await page.locator('#expenseSigningStatus').innerText(), /kuluaruanne_ka-6f1d2c3b_ooaar_oie\.asice/);
+    assert.doesNotMatch(await signing.innerText(), /kehtiv allkiri|allkiri on kehtiv/i);
     await page.screenshot({ path: resolve(output, `expense-rows-${width}.png`), fullPage: true });
     // No horizontal page scroll; report the widest offenders if there is one.
     const overflow = await page.evaluate(() => {

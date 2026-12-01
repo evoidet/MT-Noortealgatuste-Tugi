@@ -2877,3 +2877,50 @@ body.staff-page .staff-news-preview .news-article-heading h1 {
     grid-template-columns: 1fr;
   }
 }
+
+/* Kuluaruanne: DigiDoc4 signing section */
+.staff-signing-steps {
+  margin: 0 0 12px;
+  padding-left: 1.3em;
+  display: grid;
+  gap: 6px;
+}
+
+.staff-signing-note {
+  margin: 0 0 12px;
+  color: var(--staff-muted);
+}
+
+.staff-signing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.staff-signing-status {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.staff-signing-status:empty {
+  display: none;
+}
+
+.staff-signing-status[data-state] {
+  padding: 12px 14px;
+  border: 1px solid var(--staff-border);
+  border-radius: 13px;
+  background: var(--staff-surface-soft);
+}
+
+.staff-signing-status[data-state="issues"] {
+  border-color: #b3261e;
+}
+
+.staff-signing-status ul {
+  margin: 0;
+  padding-left: 1.2em;
+}

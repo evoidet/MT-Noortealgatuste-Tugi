@@ -24,6 +24,10 @@ export const DEFAULT_EXPENSE_PROJECTS = Object.freeze([
 export const DEFAULT_EXPENSE_RULES = Object.freeze({
   requireReceiptPerRow: true,
   requirePaymentProof: true,
+  // The current process signs after submission, so a signed DigiDoc container
+  // is optional until the financial regulation decides otherwise. An uploaded
+  // container is always checked.
+  requireSignedContainer: false,
 });
 
 export const projectCode = z.string().trim().toUpperCase().regex(/^[A-Z]\d{2}$/);
@@ -43,6 +47,7 @@ export const expenseSettingsInput = z.object({
   rules: z.object({
     requireReceiptPerRow: z.boolean(),
     requirePaymentProof: z.boolean(),
+    requireSignedContainer: z.boolean().optional(),
   }).strict(),
 }).partial().strict();
 
@@ -80,12 +85,14 @@ export function usesRowDocumentLinks(data) {
 /**
  * Field issues for missing or unknown row documents. Never throws.
  * @param {any} data validated expense data
- * @param {Array<{id: string, storageStatus?: string}>} attachments
- * @param {{ rules: { requireReceiptPerRow: boolean, requirePaymentProof: boolean } }} policy
+ * @param {Array<{id: string, storageStatus?: string, mimeType?: string}>} attachments
+ * @param {{ rules: { requireReceiptPerRow: boolean, requirePaymentProof: boolean, requireSignedContainer?: boolean } }} policy
  */
 export function expenseDocumentIssues(data, attachments, policy) {
   if (!usesRowDocumentLinks(data)) return [];
+  // A signed container is not a row document.
   const ready = new Set(attachments
+    .filter((attachment) => attachment.mimeType !== "application/vnd.etsi.asic-e+zip")
     .filter((attachment) => !attachment.storageStatus || attachment.storageStatus === "ready")
     .map((attachment) => attachment.id));
   const issues = [];

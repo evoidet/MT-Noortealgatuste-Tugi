@@ -5,6 +5,7 @@ import { waitUntil } from '@vercel/functions';
 import { createInvoiceNotifier } from './invoice-notifications.js';
 import { generateLegacyInvoicePdf } from './documents.js';
 import { financialFileStem } from './financial-docx.js';
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -49,6 +50,7 @@ import {
   verifyClientUploadedFile
 } from "./storage.js";
 import { expenseDocumentKey } from "../public/document-values.js";
+import { ASICE_MIME, buildUnsignedAsice, inspectAsice } from "./asice.js";
 import { expenseAttachmentNames, expenseDocumentModel, expenseReportNumber, generateExpensePdf, PDF_CONTENT_TYPE } from "./expense-document.js";
 import { expenseDocumentIssues, expensePolicy, expenseProjectIssues, expenseProjectLabel, findExpenseProject, usesRowDocumentLinks } from "./expense-policy.js";
 import { aiRequestSchema, newsUrlValidationMessages, reviewSchema, validateSubmissionData } from "./validation.js";
@@ -194,8 +196,28 @@ function validationFieldLabel(field) {
   return validationFieldLabels[field] || field;
 }
 
+function containerIssueMessage(issue) {
+  const file = issue.file ? ` (${String(issue.file).slice(0, 120)})` : "";
+  switch (issue.code) {
+    case "NOT_ASICE": return "Fail ei ole DigiDoc4 ASiC-E konteiner (.asice).";
+    case "TOO_LARGE": return "Konteiner on liiga suur või sisaldab liiga palju faile.";
+    case "NOT_SIGNED": return "Konteineris pole ühtegi allkirja. Ava konteiner DigiDoc4-s ja allkirjasta see.";
+    case "REPORT_CHANGED": return "Konteineris olev kuluaruanne ei vasta praegusele aruandele. Lae komplekt uuesti alla ja allkirjasta uuesti.";
+    case "FILE_CHANGED": return `Konteineris olev fail erineb aruandele lisatud failist${file}.`;
+    case "FILE_MISSING": return `Konteinerist puudub fail${file}. Lae komplekt uuesti alla.`;
+    case "FILE_EXTRA": return `Konteineris on lisafail, mida aruandes pole${file}.`;
+    case "SIGNATURE_SCOPE_INCOMPLETE": return "Allkiri ei hõlma kõiki konteineri faile. Allkirjasta konteiner uuesti DigiDoc4-s.";
+    default: return "Konteinerit ei õnnestunud kontrollida.";
+  }
+}
+
 function userValidationMessage(field, reason) {
   const label = validationFieldLabel(field);
+  if (field === "signedContainer") {
+    return reason === "SIGNED_CONTAINER_REQUIRED"
+      ? "Lisa DigiDoc4-s allkirjastatud kuluaruande konteiner (.asice)."
+      : containerIssueMessage({ code: reason });
+  }
   if (field === "attachments") return "Palun lisa peamine kuludokument.";
   if (field === "items") return "Palun lisa vähemalt üks korrektne kulurida.";
   if (field === "email" && reason !== "required") return "Palun sisesta korrektne e-posti aadress.";
@@ -731,6 +753,51 @@ export function createStaffApp({
     }
   }
 
+  const isContainer = (attachment) => attachment?.mimeType === ASICE_MIME;
+
+  // The exact files a DigiDoc container must hold for this report revision:
+  // the main PDF and every uploaded document under its standard name.
+  async function expenseSigningFiles(submission, attachments) {
+    const policy = await loadExpensePolicy();
+    const documents = attachments.filter((attachment) => !isContainer(attachment) &&
+      (!attachment.storageStatus || attachment.storageStatus === "ready"));
+    const pdf = await expensePdfGenerator({
+      data: submission.data, submission, attachments: documents,
+      recipient: submissionReimbursementRecipient(submission), approver: policy.approver
+    });
+    const names = expenseAttachmentNames(expenseReportNumber(submission.data, submission),
+      submission.data?.items, documents);
+    const files = [{ name: pdf.filename, content: pdf.buffer, mimeType: PDF_CONTENT_TYPE }];
+    for (const attachment of documents) {
+      const opened = await privateAttachmentReader({ config, attachment });
+      files.push({ name: names.get(attachment.id), content: opened.buffer, mimeType: attachment.mimeType });
+    }
+    return { fileBase: pdf.filename.replace(/\.pdf$/, ""), reportFile: pdf.filename, files, policy };
+  }
+
+  /**
+   * Structural check of the newest uploaded container. Never a signature
+   * validity verdict: see src/asice.js.
+   */
+  async function expenseContainerCheck(submission, attachments) {
+    const container = attachments.filter((attachment) => isContainer(attachment) &&
+      (!attachment.storageStatus || attachment.storageStatus === "ready")).at(-1);
+    const signing = await expenseSigningFiles(submission, attachments);
+    if (!container) return { status: "missing", signing };
+    const opened = await privateAttachmentReader({ config, attachment: container });
+    const result = inspectAsice(opened.buffer, {
+      reportFile: signing.reportFile,
+      files: signing.files.map((file) => ({
+        name: file.name, sha256: createHash("sha256").update(file.content).digest("hex")
+      }))
+    });
+    return {
+      status: result.structureOk ? "structure_ok" : "issues",
+      container, signing, signatureCount: result.signatureCount,
+      issues: result.issues.map((issue) => ({ ...issue, message: containerIssueMessage(issue) }))
+    };
+  }
+
   async function prepareExpensePackage(submission, attachments) {
     const reimbursementRecipient = submissionReimbursementRecipient(submission);
     const policy = await loadExpensePolicy();
@@ -786,8 +853,11 @@ export function createStaffApp({
       contentType: generated.contentType,
       content: Buffer.from(generatedBuffer)
     });
-    const standardNames = expenseAttachmentNames(
-      expenseReportNumber(submission.data, submission), submission.data?.items, attachments);
+    // Same names as inside the DigiDoc container; a signed container itself
+    // shares the report's base name.
+    const standardNames = expenseAttachmentNames(expenseReportNumber(submission.data, submission),
+      submission.data?.items, attachments.filter((attachment) => !isContainer(attachment)));
+    const containerName = (generatedPdf?.filename || generated.filename).replace(/\.(pdf|docx)$/, ".asice");
     for (const attachment of attachments) {
       let opened;
       try {
@@ -805,7 +875,8 @@ export function createStaffApp({
         });
       }
       // Standard name only; the file content is passed on unchanged.
-      const filename = standardNames.get(attachment.id) || attachment.originalName;
+      const filename = isContainer(attachment)
+        ? containerName : standardNames.get(attachment.id) || attachment.originalName;
       mailAttachments.push({
         filename,
         contentType: attachment.mimeType,
@@ -1401,6 +1472,19 @@ export function createStaffApp({
             throw Object.assign(new Error("Expense report is incomplete."), {
               code: "INCOMPLETE_SUBMISSION", status: 422, fields
             });
+          }
+          // An uploaded container must match this report; a missing one only
+          // blocks when the regulation makes signing before submission mandatory.
+          if (attachments.some(isContainer) || policy.rules.requireSignedContainer) {
+            const check = await expenseContainerCheck({ ...submission, data }, attachments);
+            const containerFields = check.status === "missing"
+              ? [{ field: "signedContainer", reason: "SIGNED_CONTAINER_REQUIRED" }]
+              : (check.issues || []).map((issue) => ({ field: "signedContainer", reason: issue.code }));
+            if (containerFields.length) {
+              throw Object.assign(new Error("The signed container does not match the report."), {
+                code: "INCOMPLETE_SUBMISSION", status: 422, fields: containerFields
+              });
+            }
           }
           const project = findExpenseProject(policy, data.projectCode);
           if (project) data.project = expenseProjectLabel(project);
@@ -2057,6 +2141,61 @@ export function createStaffApp({
       });
       if (!validationResponse(response, error)) throw error;
     }
+  }));
+
+  // Unsigned DigiDoc4 container with the report PDF and every document under
+  // its standard name. Only the report's author downloads it to sign.
+  app.get("/api/staff/submissions/:id/signing-container", asyncRoute(async (request, response) => {
+    const submission = await database.getSubmission(request.params.id);
+    if (!submission || submission.type !== "expense" || submission.creatorId !== request.user.id ||
+        !canReadSubmission(request.user, submission, permissionContext)) {
+      return response.status(404).json({ error: "NOT_FOUND" });
+    }
+    try {
+      const data = validateSubmissionData("expense", submission.data, { final: true });
+      const attachments = await database.listAttachments(submission.id);
+      const policy = await loadExpensePolicy();
+      const fields = [...expenseProjectIssues(data, policy),
+        ...expenseDocumentIssues(data, attachments.filter((entry) => !isContainer(entry)), policy)];
+      if (fields.length) {
+        throw Object.assign(new Error("Expense report is incomplete."), {
+          code: "INCOMPLETE_SUBMISSION", status: 422, fields
+        });
+      }
+      const signing = await expenseSigningFiles(submission, attachments);
+      response.set({
+        "Content-Type": ASICE_MIME,
+        "Content-Disposition": downloadFilenameHeader(`${signing.fileBase}.asice`),
+        "Cache-Control": "private, no-store"
+      }).send(buildUnsignedAsice(signing.files));
+      await auditSafely({ user: request.user, action: "EXPENSE_SIGNING_CONTAINER_DOWNLOADED",
+        targetType: "expense", targetId: submission.id, metadata: { revision: submission.revision },
+        ipHash: auth.clientIpHash(request) });
+    } catch (error) {
+      console.error("Expense signing container failed:", {
+        submissionId: submission.id, ...safeOperationalError(error, "SIGNING_CONTAINER_FAILED")
+      });
+      if (!validationResponse(response, error)) throw error;
+    }
+  }));
+
+  // Structural status of the newest uploaded signed container.
+  app.get("/api/staff/submissions/:id/signing-status", asyncRoute(async (request, response) => {
+    const submission = await database.getSubmission(request.params.id);
+    if (!submission || submission.type !== "expense" ||
+        !canReadSubmission(request.user, submission, permissionContext)) {
+      return response.status(404).json({ error: "NOT_FOUND" });
+    }
+    const check = await expenseContainerCheck(submission, await database.listAttachments(submission.id));
+    response.set("Cache-Control", "private, no-store").json({
+      status: check.status,
+      containerName: `${check.signing.fileBase}.asice`,
+      signatureCount: check.signatureCount ?? 0,
+      issues: (check.issues ?? []).map(({ code, message }) => ({ code, message })),
+      // Explicit so no client can present this as a validity verdict.
+      signatureValidity: "not_verified",
+      required: check.signing.policy.rules.requireSignedContainer === true
+    });
   }));
 
   app.post("/api/staff/ai/improve", aiLimiter, auth.verifyCsrf, asyncRoute(async (request, response) => {

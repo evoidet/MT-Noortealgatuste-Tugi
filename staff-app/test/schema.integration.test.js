@@ -421,7 +421,8 @@ test("row-linked expense reports require a receipt and a payment proof per row; 
     mailService: { async sendExpenseSubmitted(message) { sent.push(message); } }
   });
   const session = await request(app).get("/api/staff/session").set("Cookie", cookie);
-  assert.deepEqual(session.body.expensePolicy.rules, { requireReceiptPerRow: true, requirePaymentProof: true });
+  assert.deepEqual(session.body.expensePolicy.rules,
+    { requireReceiptPerRow: true, requirePaymentProof: true, requireSignedContainer: false });
   assert.ok(session.body.expensePolicy.projects.some((project) => project.code === "G01"));
   assert.equal(session.body.expensePolicy.projects.some((project) => project.code === "E01"), false);
   const write = (method, path, body) => request(app)[method](path).set("Cookie", cookie)
@@ -829,4 +830,95 @@ test("claimed expense items exclude drafts, rejected reports and the report itse
 
   const claimed = await database.listClaimedExpenseItems(own.id);
   assert.deepEqual(claimed.map(({ item }) => item.documentNumber).sort(), ["APPROVED-1", "RETURNED-1"]);
+});
+
+test("signing container: download, structural check of the signed upload, tamper detection and submission", async (t) => {
+  const PizZip = (await import("pizzip")).default;
+  const { engine, database, user } = await fixture(t, ["001", "002", "002a", "003", "004", "005", "006",
+    "007", "008", "009", "010", "011", "012", "013", "014", "015"]);
+  await engine.exec("DROP INDEX submissions_published_news_idx; ALTER TABLE submissions DROP COLUMN published_at");
+  database.withSubmissionLock = async (_id, work) => work();
+  const config = loadConfig({ environment: "test", appUrl: "http://localhost:3100",
+    googleCallbackUrl: "http://localhost:3100/api/staff/auth/google/callback",
+    allowedGoogleDomain: "example.test", allowedStaffEmails: [], adminEmails: [],
+    reimbursementRecipients: [{ email: "fixture@example.test", name: "Synthetic Staff" }],
+    financeNotificationEmail: "finance@example.test", storageDatabaseUrl: "postgresql://unused.invalid/test",
+    sessionSecret: "synthetic-session-secret-for-test-only-1234567890", blobReadWriteToken: "",
+    googleClientId: "", googleClientSecret: "", openAiApiKey: "",
+    smtpHost: "", smtpUser: "", smtpPassword: "", mailFrom: "", enableDevAuth: false });
+  await database.createSession({ tokenHash: createHash("sha256").update("signing").digest("base64url"),
+    userId: user.id, expiresAt: new Date(Date.now() + 3600000).toISOString(), userAgentHash: null, ipHash: null });
+  const cookie = `${config.cookieName}=signing`;
+  const blobs = new Map();
+  const sent = [];
+  const { app } = createStaffApp({ config, database,
+    privateAttachmentReader: async ({ attachment }) => ({ buffer: blobs.get(attachment.storageName) }),
+    mailService: { async sendExpenseSubmitted(message) { sent.push(message); } }
+  });
+  const session = await request(app).get("/api/staff/session").set("Cookie", cookie);
+  const write = (method, path, body) => request(app)[method](path).set("Cookie", cookie)
+    .set("X-CSRF-Token", session.body.csrfToken).send(body);
+  const id = (await write("post", "/api/staff/submissions", { type: "expense", data: {} })).body.item.id;
+  const attach = async (name, content, mimeType = "application/pdf") => {
+    const storageName = `synthetic-${name}-${blobs.size}`;
+    blobs.set(storageName, content);
+    return (await database.createAttachment({ submissionId: id, uploaderId: user.id, originalName: name,
+      mimeType, kind: "additional", size: content.length, storageName,
+      sha256: createHash("sha256").update(content).digest("hex") })).id;
+  };
+  const receipt = await attach("tsekk.pdf", Buffer.from("%PDF-1.3 synthetic receipt"));
+  const bank = await attach("pank.pdf", Buffer.from("%PDF-1.3 synthetic bank statement"));
+  await write("patch", `/api/staff/submissions/${id}`, { data: {
+    project: "G01 – Noorte Tunnustusgala", projectCode: "G01", email: "fixture@example.test",
+    accountHolder: "Synthetic Staff", iban: "EE371010101010101010", expenseCategory: "Transport",
+    date: "2026-11-15", location: "Narva", activity: "Galal osalemine.", purpose: "Transport.", result: "Osalesin.",
+    items: [{ key: "r1", date: "2026-11-14", documentNumber: "T-1", vendor: "Takso", description: "Transport",
+      amount: 9.05, receiptAttachmentIds: [receipt], paymentAttachmentIds: [bank] }] } });
+
+  const download = await request(app).get(`/api/staff/submissions/${id}/signing-container`).set("Cookie", cookie)
+    .buffer(true).parse((res, done) => { const chunks = []; res.on("data", (c) => chunks.push(c)); res.on("end", () => done(null, Buffer.concat(chunks))); });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers["content-type"], "application/vnd.etsi.asic-e+zip");
+  assert.match(download.headers["content-disposition"], /kuluaruanne_ka-[0-9a-f]{8}_staff_synthetic\.asice/);
+  const unsigned = new PizZip(download.body);
+  const dataFiles = Object.keys(unsigned.files).filter((name) => name !== "mimetype" && !name.startsWith("META-INF/"));
+  assert.equal(dataFiles.length, 3);
+
+  const sign = (container, replace = {}) => {
+    const source = new PizZip(container);
+    const out = new PizZip();
+    out.file("mimetype", "application/vnd.etsi.asic-e+zip", { compression: "STORE" });
+    for (const entry of Object.values(source.files)) {
+      if (entry.name !== "mimetype" && !entry.dir) out.file(entry.name, replace[entry.name] ?? entry.asNodeBuffer());
+    }
+    out.file("META-INF/signatures0.xml", `<x:Sig xmlns:ds="d">${dataFiles.map((name) => `<ds:Reference URI="${name}"/>`).join("")}</x:Sig>`);
+    return out.generate({ type: "nodebuffer", compression: "DEFLATE" });
+  };
+  const status = async () => (await request(app).get(`/api/staff/submissions/${id}/signing-status`).set("Cookie", cookie)).body;
+  assert.equal((await status()).status, "missing");
+
+  // A container whose report PDF was replaced is rejected at submission.
+  const pdfName = dataFiles.find((name) => name.startsWith("kuluaruanne_"));
+  await attach("allkirjastatud.asice", sign(download.body, { [pdfName]: Buffer.from("%PDF-1.3 forged") }), "application/vnd.etsi.asic-e+zip");
+  const forged = await status();
+  assert.equal(forged.status, "issues");
+  assert.equal(forged.signatureValidity, "not_verified");
+  assert.deepEqual(forged.issues.map((issue) => issue.code), ["REPORT_CHANGED"]);
+  const rejected = await write("post", `/api/staff/submissions/${id}/submit`, {});
+  assert.equal(rejected.status, 422);
+  assert.match(rejected.body.fields[0].message, /ei vasta praegusele aruandele/);
+  assert.equal(sent.length, 0);
+
+  // The newest upload is the faithfully signed container.
+  await attach("allkirjastatud-2.asice", sign(download.body), "application/vnd.etsi.asic-e+zip");
+  const good = await status();
+  assert.deepEqual({ status: good.status, signatureCount: good.signatureCount, signatureValidity: good.signatureValidity },
+    { status: "structure_ok", signatureCount: 1, signatureValidity: "not_verified" });
+  const submitted = await write("post", `/api/staff/submissions/${id}/submit`, {});
+  assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].attachments.some((file) => /^kuluaruanne_ka-[0-9a-f]{8}_staff_synthetic\.asice$/.test(file.filename)));
+  // The PDF mailed after submission is byte-identical to the signed one.
+  const mailedPdf = sent[0].attachments.find((file) => file.filename === pdfName);
+  assert.deepEqual(mailedPdf.content, unsigned.file(pdfName).asNodeBuffer());
 });

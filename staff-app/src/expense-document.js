@@ -104,7 +104,10 @@ const cents = (value) => Math.round(Number(value || 0) * 100);
  * @param {{ data: any, submission?: any, recipient?: { name?: string, email?: string },
  *   approver?: { name?: string, role?: string }, attachments?: any[], status?: string }} input
  */
-export function expenseDocumentModel({ data, submission = {}, recipient = {}, approver = {}, attachments = [] }) {
+export function expenseDocumentModel({ data, submission = {}, recipient = {}, approver = {}, attachments: allAttachments = [] }) {
+  // A signed DigiDoc container holds this PDF; listing it would change the
+  // PDF that was signed.
+  const attachments = allAttachments.filter((attachment) => attachment?.mimeType !== "application/vnd.etsi.asic-e+zip");
   const number = expenseReportNumber(data, submission);
   const items = (data.items || []).map((item, index) => {
     const requested = cents(item.requestedEUR ?? item.amount);
@@ -124,10 +127,17 @@ export function expenseDocumentModel({ data, submission = {}, recipient = {}, ap
   const excluded = items.reduce((sum, item) => sum + item.excluded, 0);
   const names = expenseAttachmentNames(number, data.items, attachments);
   const name = String(recipient.name || data.person || data.accountHolder || "—");
+  // Dates come from the report content only (report date, else the latest
+  // expense date). Status changes therefore never alter the PDF bytes, so a
+  // container signed before submission still matches afterwards.
+  const reportDate = data.documentDate || data.date ||
+    (data.items || []).map((item) => item.date || item.expenseDate).filter(Boolean).sort().at(-1) || "";
+  const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(reportDate) ? new Date(`${reportDate}T00:00:00.000Z`) : null;
   return {
     number,
     fileBase: expenseFileBase(number, name),
-    date: formatDate(data.documentDate || submission.submittedAt?.slice?.(0, 10) || new Date().toISOString().slice(0, 10)),
+    generatedAt: parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : new Date(0),
+    date: reportDate ? formatDate(reportDate) : "—",
     project: String(data.project || data.projectCode || "—"),
     purpose: String(data.purpose || data.goal || "—"),
     activity: String(data.activity || "—"),
@@ -160,7 +170,11 @@ export function generateExpensePdf(model) {
   return new Promise((resolve, reject) => {
     const pdf = new PDFDocument({
       size: "A4", margin: 0, bufferPages: true,
-      info: { Title: `Kuluaruanne ${model.number}`, Author: organization.name, Subject: "Kulude hüvitamise avaldus ja kuluaruanne" },
+      // A fixed date makes the same report revision produce byte-identical
+      // PDFs, so a signed container can be compared with the current report.
+      info: { Title: `Kuluaruanne ${model.number}`, Author: organization.name,
+        Subject: "Kulude hüvitamise avaldus ja kuluaruanne",
+        CreationDate: model.generatedAt, ModDate: model.generatedAt },
     });
     const chunks = [];
     pdf.on("data", (chunk) => chunks.push(chunk));

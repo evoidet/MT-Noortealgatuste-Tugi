@@ -8,6 +8,7 @@ import {
   put as putBlob
 } from "@vercel/blob";
 import { fileTypeFromBuffer } from "file-type";
+import { ASICE_MIME, isAsiceBuffer } from "./asice.js";
 import multer from "multer";
 
 // Vercel Functions reject request bodies around 4.5 MB. Keeping multipart
@@ -19,7 +20,7 @@ export const DEFAULT_DOWNLOAD_URL_TTL_MS = 60_000;
 
 const ATTACHMENT_PREFIX = "staff-attachments";
 const attachmentPathPattern = new RegExp(
-  `^${ATTACHMENT_PREFIX}/[a-f0-9]{64}\\.(jpg|png|webp|pdf|docx|xlsx)$`
+  `^${ATTACHMENT_PREFIX}/[a-f0-9]{64}\\.(jpg|png|webp|pdf|docx|xlsx|asice)$`
 );
 
 const fileTypes = Object.freeze({
@@ -32,12 +33,14 @@ const fileTypes = Object.freeze({
   }),
   xlsx: Object.freeze({
     mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-  })
+  }),
+  // Digitally signed DigiDoc4 container (Kuluaruanne only).
+  asice: Object.freeze({ mimeType: ASICE_MIME })
 });
 
 const allowedBySubmission = Object.freeze({
   news: new Set(["jpg", "png", "webp"]),
-  expense: new Set(["jpg", "png", "webp", "pdf", "docx", "xlsx"]),
+  expense: new Set(["jpg", "png", "webp", "pdf", "docx", "xlsx", "asice"]),
   invoice: new Set(["jpg", "png", "webp", "pdf", "docx", "xlsx"])
 });
 
@@ -343,8 +346,11 @@ async function validateFileBuffer({ config, submission, buffer, filename, declar
   if (!detected) {
     throw new StorageError("FILE_TYPE_NOT_ALLOWED", "The file type could not be verified.");
   }
-  const extension = normalizeExtension(detected.ext);
-  const detectedMimeType = normalizeMimeType(detected.mime);
+  // file-type reports an ASiC-E container as a plain ZIP; its leading
+  // "mimetype" entry identifies it exactly.
+  const asice = detected.ext === "zip" && isAsiceBuffer(buffer);
+  const extension = asice ? "asice" : normalizeExtension(detected.ext);
+  const detectedMimeType = asice ? ASICE_MIME : normalizeMimeType(detected.mime);
   const expectedMimeType = fileTypes[extension]?.mimeType;
   assertSubmissionAllows(submission, extension);
   if (!expectedMimeType || detectedMimeType !== expectedMimeType) {

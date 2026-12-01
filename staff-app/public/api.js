@@ -35,7 +35,8 @@ function uploadMimeType(file) {
     webp: "image/webp",
     pdf: "application/pdf",
     docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    asice: "application/vnd.etsi.asic-e+zip"
   };
   return known[extension] || file?.type || "application/octet-stream";
 }
@@ -134,6 +135,10 @@ export async function request(path, options = {}) {
 export const api = {
   session(options = {}) {
     return request("/session", options);
+  },
+
+  expenseSigningStatus(id) {
+    return request(`/submissions/${encodeURIComponent(id)}/signing-status`);
   },
 
   logout() {
