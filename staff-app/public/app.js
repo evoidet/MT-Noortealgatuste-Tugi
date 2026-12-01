@@ -2408,7 +2408,7 @@ function detailActions(record, scope) {
   const documentAction = hasDocument && templateAvailable(record.type)
     ? `<a class="staff-button staff-button--secondary" href="/api/staff/submissions/${encodeURIComponent(record.id)}/document" target="_blank" rel="noopener">
          <span aria-hidden="true">↓</span><span>${escapeHtml(t("staff.detail.document"))}</span>
-       </a>${record.type === 'invoice' ? `<a class="staff-button staff-button--secondary" href="/api/staff/submissions/${encodeURIComponent(record.id)}/document?format=pdf" target="_blank" rel="noopener">↓ PDF</a>` : ''}`
+       </a>${['invoice', 'expense'].includes(record.type) ? `<a class="staff-button staff-button--secondary" href="/api/staff/submissions/${encodeURIComponent(record.id)}/document?format=pdf" target="_blank" rel="noopener">↓ PDF</a>` : ''}`
     : hasDocument
       ? `<p class="staff-template-warning staff-template-warning--inline" role="status">${escapeHtml(t(`staff.templates.${record.type}Missing`))}</p>`
       : "";

@@ -14,6 +14,7 @@ import {
 } from "../public/document-values.js";
 
 import { DOCX_MIME, generateFinancialDocx } from './financial-docx.js';
+import { expenseFileBase } from './expense-document.js';
 
 export { DocumentValidationError } from "../public/document-values.js";
 
@@ -249,9 +250,11 @@ export async function generateInvoiceDocument(data, meta = {}) {
 
 export async function generateExpenseReportDocument(data, meta = {}) {
   const normalized = normalizeExpense(data, meta);
+  // Same base name as the signed PDF and the DigiDoc container.
+  const base = expenseFileBase(normalized.documentNumber, normalized.values.recipientName);
   return {
     buffer: await renderTemplate("expense", normalized.values),
-    filename: `kuluaruanne-${safeFilenamePart(normalized.documentNumber, "dokument")}.docx`,
+    filename: `${base}.docx`,
     contentType: DOCX_CONTENT_TYPE,
   };
 }

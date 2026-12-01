@@ -418,10 +418,14 @@ test("successful expense submission without an OpenAI key sends generated and up
     contentType,
     size: content.length,
   })), [
+    { filename: "kuluaruanne_ka-60a25fad_maasikas_mari.pdf", contentType: "application/pdf",
+      size: sent.attachments[0].content.length },
     { filename: "kuluaruanne-KA-TEST.docx", contentType: DOCX_CONTENT_TYPE, size: 18 },
-    { filename: "tsekk.pdf", contentType: "application/pdf", size: 26 },
-    { filename: "selgitus.png", contentType: "image/png", size: 29 },
+    // Standard names (report id, role, original name); contents unchanged.
+    { filename: "ka-60a25fad_lisa_tsekk.pdf", contentType: "application/pdf", size: 26 },
+    { filename: "ka-60a25fad_lisa_selgitus.png", contentType: "image/png", size: 29 },
   ]);
+  assert.equal(sent.attachments[0].content.subarray(0, 5).toString(), "%PDF-");
   assert.ok(database.operations.indexOf("document") < database.operations.indexOf("mail"));
   assert.ok(database.operations.indexOf("blob:attachment-primary") < database.operations.indexOf("mail"));
   assert.ok(database.operations.indexOf("mail") < database.operations.indexOf("status"));
@@ -472,9 +476,11 @@ test("Drive and email run independently with the complete package and retry does
   assert.equal(archives.length, 1);
   assert.equal(archives[0].submitterEmail, "mari@noortetugi.ee");
   assert.deepEqual(archives[0].files.map(({ itemKey, filename }) => ({ itemKey, filename })), [
+    { itemKey: "generated-pdf", filename: "kuluaruanne_ka-60a25fad_maasikas_mari.pdf" },
     { itemKey: "generated-document", filename: "report.docx" },
-    { itemKey: "attachment:attachment-primary", filename: "receipt.pdf" },
-    { itemKey: "attachment:attachment-additional", filename: "receipt.pdf" }
+    // Two uploads with the same original name get distinct standard names.
+    { itemKey: "attachment:attachment-primary", filename: "ka-60a25fad_lisa_receipt.pdf" },
+    { itemKey: "attachment:attachment-additional", filename: "ka-60a25fad_lisa_receipt-2.pdf" }
   ]);
   assert.ok(archives[0].files.every(({ content }) => Buffer.isBuffer(content)));
   assert.ok(mailedAttachments.every(({ content }) => Buffer.isBuffer(content)));
@@ -869,7 +875,8 @@ test("expense submission reaches a mocked Nodemailer transport with safe Gmail o
   });
   assert.equal(messages.length, 1);
   assert.equal(messages[0].to, "finance@noortetugi.ee");
-  assert.equal(messages[0].attachments.length, 2);
+  // Main PDF, DOCX and the uploaded receipt.
+  assert.equal(messages[0].attachments.length, 3);
 });
 
 test("SMTP authentication failure logging contains metadata but never credentials", async () => {

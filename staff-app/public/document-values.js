@@ -382,10 +382,16 @@ export function normalizeExpense(data = {}, meta = {}) {
       signatureDate: firstDefined(data.signatureDate, meta.signatureDate)
         ? formatDate(firstDefined(data.signatureDate, meta.signatureDate), { field: "signatureDate" })
         : "Digitaalallkirja ajatempel",
-      // The supplied official template names this officer. These labels describe
-      // the external signing step; generating a report does not sign or approve it.
-      financeApproverName: "Egor Stepanov",
-      financeApproverRole: "finantsjuht",
+      // The approver comes from expense settings; until the financial
+      // regulation names one, the document says so instead of naming a person.
+      // These labels describe the external signing step only: generating a
+      // report does not sign or approve it.
+      financeApproverName: cleanText(meta.approver?.name, {
+        fallback: "Määratakse finantsreglemendiga", field: "financeApproverName", maxLength: 160,
+      }),
+      financeApproverRole: cleanText(meta.approver?.role, {
+        fallback: "—", field: "financeApproverRole", maxLength: 160,
+      }),
       financeSignatureStatus: "Allkirjastatakse digitaalselt",
       financeSignatureDate: "Digitaalallkirja ajatempel",
       attachments,

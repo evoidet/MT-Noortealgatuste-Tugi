@@ -78,7 +78,7 @@ function assertFinanceConfirmation(text, requestedTotal) {
   assert.ok(text.includes("6. MTÜ kinnitus ja finantsjuhi allkiri"));
   assert.ok(text.includes(`Kinnitan esitatud kuluaruande kontrollimise ja taotletud ${requestedTotal} hüvitamise.`));
   const financeText = text.slice(text.indexOf("6. MTÜ kinnitus ja finantsjuhi allkiri"));
-  for (const expected of ["Egor Stepanov", "finantsjuht", "Allkirjastatakse digitaalselt", "Digitaalallkirja ajatempel"]) {
+  for (const expected of ["Määratakse finantsreglemendiga", "Allkirjastatakse digitaalselt", "Digitaalallkirja ajatempel"]) {
     assert.ok(financeText.includes(expected), `Finance signature is missing: ${expected}`);
   }
   assert.ok(financeText.includes("Käesolev dokument allkirjastatakse digitaalselt ning jõustub pärast viimase nõutava digitaalallkirja andmist."));
@@ -175,7 +175,7 @@ test("expense output contains actual values and attachments but no sample instru
     signatureDate: "2026-08-29",
   });
 
-  assert.equal(result.filename, "kuluaruanne-KA-2026-099.docx");
+  assert.equal(result.filename, "kuluaruanne_ka-2026-099_pold_juri.docx");
   assert.equal(result.contentType, DOCX_CONTENT_TYPE);
   const { xml, documentXml } = documentParts(result.buffer);
   const text = decodeXmlText(xml);

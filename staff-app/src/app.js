@@ -49,6 +49,7 @@ import {
   verifyClientUploadedFile
 } from "./storage.js";
 import { expenseDocumentKey } from "../public/document-values.js";
+import { expenseAttachmentNames, expenseDocumentModel, expenseReportNumber, generateExpensePdf, PDF_CONTENT_TYPE } from "./expense-document.js";
 import { expenseDocumentIssues, expensePolicy, expenseProjectIssues, expenseProjectLabel, findExpenseProject, usesRowDocumentLinks } from "./expense-policy.js";
 import { aiRequestSchema, newsUrlValidationMessages, reviewSchema, validateSubmissionData } from "./validation.js";
 
@@ -497,6 +498,12 @@ async function reconcileBlobStorage({ config, database, limit = 25 }) {
   return { removed, remaining };
 }
 
+/** Kuluaruanne main PDF and its standard file name. */
+async function renderExpensePdf(input) {
+  const model = expenseDocumentModel(input);
+  return { buffer: await generateExpensePdf(model), filename: `${model.fileBase}.pdf`, model };
+}
+
 export function createStaffApp({
   config,
   database,
@@ -505,6 +512,7 @@ export function createStaffApp({
   aiAssistant = createAiAssistant(config),
   driveArchiveService = createDriveArchiveService(config),
   documentGenerator = generateSubmissionDocument,
+  expensePdfGenerator = renderExpensePdf,
   clientUploadGrantCreator = createClientUploadGrant,
   clientUploadedFileVerifier = verifyClientUploadedFile,
   privateAttachmentReader = readPrivateAttachment,
@@ -725,13 +733,20 @@ export function createStaffApp({
 
   async function prepareExpensePackage(submission, attachments) {
     const reimbursementRecipient = submissionReimbursementRecipient(submission);
+    const policy = await loadExpensePolicy();
     let generated;
+    let generatedPdf;
     try {
       generated = await documentGenerator("expense", submission.data, {
         submission,
         attachments,
         creator: { name: submission.creatorName, email: submission.creatorEmail },
-        reimbursementRecipient
+        reimbursementRecipient,
+        approver: policy.approver
+      });
+      generatedPdf = await expensePdfGenerator({
+        data: submission.data, submission, attachments,
+        recipient: reimbursementRecipient, approver: policy.approver
       });
     } catch (error) {
       if (error && typeof error === "object") error.expenseStage = "document-generation";
@@ -752,17 +767,27 @@ export function createStaffApp({
     }
     logExpenseStage(submission.id, "document-generation", "complete");
 
-    const mailAttachments = [{
+    // The PDF is the main document to sign; it comes first in mail and Drive.
+    const mailAttachments = [];
+    const archiveFiles = [];
+    if (generatedPdf?.buffer?.length && generatedPdf.filename) {
+      mailAttachments.push({ filename: generatedPdf.filename, contentType: PDF_CONTENT_TYPE, content: generatedPdf.buffer });
+      archiveFiles.push({ itemKey: "generated-pdf", filename: generatedPdf.filename,
+        contentType: PDF_CONTENT_TYPE, content: Buffer.from(generatedPdf.buffer) });
+    }
+    mailAttachments.push({
       filename: generated.filename,
       contentType: generated.contentType,
       content: generatedBuffer
-    }];
-    const archiveFiles = [{
+    });
+    archiveFiles.push({
       itemKey: "generated-document",
       filename: generated.filename,
       contentType: generated.contentType,
       content: Buffer.from(generatedBuffer)
-    }];
+    });
+    const standardNames = expenseAttachmentNames(
+      expenseReportNumber(submission.data, submission), submission.data?.items, attachments);
     for (const attachment of attachments) {
       let opened;
       try {
@@ -779,14 +804,16 @@ export function createStaffApp({
           driveArchiveCode: "DRIVE_ATTACHMENT_BODY_INVALID"
         });
       }
+      // Standard name only; the file content is passed on unchanged.
+      const filename = standardNames.get(attachment.id) || attachment.originalName;
       mailAttachments.push({
-        filename: attachment.originalName,
+        filename,
         contentType: attachment.mimeType,
         content: opened.buffer
       });
       archiveFiles.push({
         itemKey: `attachment:${attachment.id}`,
-        filename: attachment.originalName,
+        filename,
         contentType: attachment.mimeType,
         content: Buffer.from(opened.buffer)
       });
@@ -1975,12 +2002,26 @@ export function createStaffApp({
     if (!["expense", "invoice"].includes(submission.type)) {
       return response.status(400).json({ error: "DOCUMENT_NOT_AVAILABLE" });
     }
-    const attachments = (await database.listAttachments(submission.id)).map((entry) => ({
+    const storedAttachments = await database.listAttachments(submission.id);
+    const attachments = storedAttachments.map((entry) => ({
       id: entry.id,
       name: entry.originalName,
       mimeType: entry.mimeType
     }));
     try {
+      if (submission.type === "expense" && request.query.format === "pdf") {
+        const policy = await loadExpensePolicy();
+        const generatedPdf = await expensePdfGenerator({
+          data: submission.data, submission, attachments: storedAttachments,
+          recipient: submissionReimbursementRecipient(submission), approver: policy.approver
+        });
+        response.set({
+          "Content-Type": PDF_CONTENT_TYPE,
+          "Content-Disposition": downloadFilenameHeader(generatedPdf.filename),
+          "Cache-Control": "private, no-store"
+        }).send(generatedPdf.buffer);
+        return;
+      }
       if (submission.type === 'invoice' && request.query.format === 'pdf') {
         const generatedPdf = await generateLegacyInvoicePdf(submission);
         response.set({

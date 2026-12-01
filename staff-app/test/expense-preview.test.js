@@ -39,7 +39,7 @@ test("expense preview follows the updated six-section document with approved rec
     "6. MTÜ kinnitus ja finantsjuhi allkiri", "KA-6559A6AD / 08.09.2026",
     "Jüri Põld", "recipient@example.test", "Õpilaste töötuba õ ä ö ü š ž", "08.09.2026 — Jõhvi",
     "Näide OÜ — Töötoa materjalid", "07.09.2026", "TŠ-123", "12,35 €", "0,00 €",
-    "tšekk.pdf", "Egor Stepanov", "finantsjuht", "Allkirjastatakse digitaalselt", "Digitaalallkirja ajatempel"
+    "tšekk.pdf", "Määratakse finantsreglemendiga", "Allkirjastatakse digitaalselt", "Digitaalallkirja ajatempel"
   ]) assert.ok(html.includes(text), `Missing preview content: ${text}`);
   assert.doesNotMatch(html, /Saved recipient|Allkirjastamata|KA-6559A6AD\.docx/);
   assert.equal((html.match(/class="staff-expense-page"/g) || []).length, 2);

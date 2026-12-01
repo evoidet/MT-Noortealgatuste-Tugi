@@ -80,7 +80,7 @@ export function archiveFingerprint(submission, files = []) {
     data: submission?.data ?? {},
     recipientEmail: submission?.reimbursementRecipientEmail ?? null,
     recipientName: submission?.reimbursementRecipientName ?? null,
-    files: files.filter((file) => file.itemKey !== "generated-document")
+    files: files.filter((file) => !file.itemKey.startsWith("generated-"))
       .map((file) => ({ itemKey: file.itemKey, filename: file.filename,
         hash: createHash("sha256").update(file.content).digest("hex") }))
       .sort((a, b) => a.itemKey.localeCompare(b.itemKey))
@@ -276,7 +276,7 @@ function safeArchiveFile(file) {
   const contentType = String(file?.contentType || "application/octet-stream").trim();
   if (!content?.length || !/^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i.test(contentType) ||
       !/^[A-Za-z0-9:_-]{1,200}$/.test(itemKey)) {
-    const code = itemKey === "generated-document" || itemKey === "issued-invoice"
+    const code = itemKey.startsWith("generated-") || itemKey === "issued-invoice"
       ? "DRIVE_GENERATED_DOCUMENT_INVALID"
       : "DRIVE_ATTACHMENT_BODY_INVALID";
     throw new DriveArchiveError(code, "An archive file is invalid.");
@@ -366,7 +366,7 @@ export function createDriveArchiveService(config, overrides = {}) {
         for (const archiveFile of normalizedFiles) {
           // Preserve earlier documents; a correction gets its own version,
           // while a retry of the same saved revision reuses the remote file.
-          const itemKey = archiveFile.itemKey === "generated-document"
+          const itemKey = archiveFile.itemKey.startsWith("generated-")
             ? `${archiveFile.itemKey}:${archiveFingerprint(submission, files)}` : archiveFile.itemKey;
           let existing;
           try {
@@ -397,7 +397,7 @@ export function createDriveArchiveService(config, overrides = {}) {
           } catch (error) {
             throw driveOperationError(
               error,
-              archiveFile.itemKey === "generated-document"
+              archiveFile.itemKey.startsWith("generated-")
                 ? "DRIVE_GENERATED_DOCUMENT_UPLOAD_FAILED"
                 : "DRIVE_ATTACHMENT_UPLOAD_FAILED",
               "A Drive archive file upload failed."

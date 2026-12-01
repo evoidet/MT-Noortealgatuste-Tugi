@@ -389,8 +389,10 @@ test("HTTP expense flow prepares real DOCX, sends once and finalizes without pub
   assert.equal(submitted.body.item.status, "SUBMITTED");
   assert.ok(submitted.body.item.submittedAt);
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].attachments[0].content.subarray(0, 2).toString(), "PK");
-  assert.equal(sent[0].attachments.length, 2);
+  assert.equal(sent[0].attachments[0].content.subarray(0, 5).toString(), "%PDF-");
+  assert.match(sent[0].attachments[0].filename, /^kuluaruanne_ka-[0-9a-f]{8}_recipient_other\.pdf$/); // <lastname>_<firstname>
+  assert.equal(sent[0].attachments[1].content.subarray(0, 2).toString(), "PK");
+  assert.equal(sent[0].attachments.length, 3);
   assert.equal((await write("post", `/api/staff/submissions/${id}/submit`, {})).status, 200);
   assert.equal(sent.length, 1);
   assert.equal((await write("patch", `/api/staff/submissions/${id}`, { data })).status, 403);
@@ -456,8 +458,13 @@ test("row-linked expense reports require a receipt and a payment proof per row; 
   assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
   assert.equal(submitted.body.item.data.amount, 21.01);
   assert.equal(sent.length, 1);
-  // Generated document + three distinct files; the shared proof is sent once.
-  assert.equal(sent[0].attachments.length, 4);
+  // PDF + DOCX + three distinct files; the shared proof is sent once.
+  assert.equal(sent[0].attachments.length, 5);
+  assert.deepEqual(sent[0].attachments.slice(2).map((file) => file.filename).sort(), [
+    `ka-${id.slice(0, 8)}_r01-02_maksekinnitus_pangavaljavote.pdf`,
+    `ka-${id.slice(0, 8)}_r01_kuludokument_tsekk-a.pdf`,
+    `ka-${id.slice(0, 8)}_r02_kuludokument_tsekk-b.pdf`,
+  ].sort());
 });
 
 test("Workspace member news draft, preview, submit and admin publication use the public news model", async (t) => {
