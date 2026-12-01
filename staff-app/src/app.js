@@ -49,6 +49,7 @@ import {
   verifyClientUploadedFile
 } from "./storage.js";
 import { expenseDocumentKey } from "../public/document-values.js";
+import { expenseDocumentIssues, expensePolicy, expenseProjectIssues, expenseProjectLabel, findExpenseProject, usesRowDocumentLinks } from "./expense-policy.js";
 import { aiRequestSchema, newsUrlValidationMessages, reviewSchema, validateSubmissionData } from "./validation.js";
 
 const sourceDirectory = dirname(fileURLToPath(import.meta.url));
@@ -182,7 +183,10 @@ function validationFieldLabel(field) {
       vendor: "müüja või teenuseosutaja",
       description: "kirjeldus",
       amount: "summa",
-      currency: "valuuta"
+      currency: "valuuta",
+      receipt: "kuludokument",
+      payment: "maksekinnitus",
+      documents: "lisad"
     };
     return `Kulu ${number} ${labels[item[2]] || "väli"}`;
   }
@@ -204,6 +208,17 @@ function userValidationMessage(field, reason) {
     return `${label}: see kuludokument on juba esitatud teises kuluaruandes. Kui osa kulust on juba hüvitatud, märgi see summa real eraldi.`;
   }
   if (reason === "future_date") return `${label}: kuupäev ei saa olla tulevikus.`;
+  if (reason === "project_not_selected") return "Palun vali projekt loetelust.";
+  if (reason === "unknown_project") {
+    return "Valitud projekt ei ole enam aktiivne. Palun vali projekt loetelust uuesti.";
+  }
+  if (reason === "receipt_required") return `${label}: lisa arve või tšekk, mille alusel kulu hüvitatakse.`;
+  if (reason === "payment_proof_required") {
+    return `${label}: lisa maksekinnitus (nt pangaväljavõte või kaardimakse kinnitus). Üks kinnitus võib kehtida mitmele reale.`;
+  }
+  if (reason === "attachment_missing") {
+    return `${label}: seotud fail on eemaldatud või pole veel üles laaditud. Vali fail uuesti.`;
+  }
   if (reason === "original_amount_required") {
     return `${label}: välisvaluutas kulu puhul lisa summa algses valuutas ja eurodes.`;
   }
@@ -676,6 +691,19 @@ export function createStaffApp({
     );
   }
 
+  // Settings outages or a database without migration 015 fall back to the
+  // conservative defaults instead of blocking expense work.
+  async function loadExpensePolicy() {
+    try {
+      const saved = typeof database.getFinancialSettings === "function"
+        ? await database.getFinancialSettings() : null;
+      return expensePolicy(saved?.config?.expense);
+    } catch (error) {
+      console.error("Expense policy could not be loaded:", safeOperationalError(error, "EXPENSE_POLICY_UNAVAILABLE"));
+      return expensePolicy();
+    }
+  }
+
   // A receipt (same number and gross amount) may be claimed by only one
   // report, unless the row declares the part already reimbursed elsewhere.
   // The response names the row only, never the other report or its author.
@@ -1013,6 +1041,12 @@ export function createStaffApp({
       payload.aiAvailable = ai.available;
       payload.documentTemplates = getDocumentTemplateAvailability();
       payload.reimbursementRecipients = availableReimbursementRecipients(request.user);
+      const policy = await loadExpensePolicy();
+      payload.expensePolicy = {
+        projects: policy.projects.filter((project) => project.active)
+          .map(({ code, name }) => ({ code, name, label: expenseProjectLabel({ code, name }) })),
+        rules: policy.rules
+      };
 
     }
     response.json(payload);
@@ -1319,7 +1353,11 @@ export function createStaffApp({
         }
         const attachments = newsRelations?.attachments ?? await database.listAttachments(submission.id);
         if (submission.type === "news") validateNewsImageReferences(data, attachments);
-        if (submission.type === "expense" && !attachments.some((attachment) => attachment.kind === "primary")) {
+        // Row-linked reports prove every row with its own documents; older
+        // reports keep the single primary-document rule.
+        const rowLinked = submission.type === "expense" && usesRowDocumentLinks(data);
+        if (submission.type === "expense" && !rowLinked &&
+            !attachments.some((attachment) => attachment.kind === "primary")) {
           const error = new Error("A primary expense attachment is required.");
           error.code = "PRIMARY_ATTACHMENT_REQUIRED";
           error.status = 422;
@@ -1327,6 +1365,18 @@ export function createStaffApp({
           throw error;
         }
         if (submission.type === "expense" && priorDelivery !== "sent") {
+          const policy = await loadExpensePolicy();
+          const fields = [
+            ...expenseProjectIssues(data, policy),
+            ...expenseDocumentIssues(data, attachments, policy)
+          ];
+          if (fields.length) {
+            throw Object.assign(new Error("Expense report is incomplete."), {
+              code: "INCOMPLETE_SUBMISSION", status: 422, fields
+            });
+          }
+          const project = findExpenseProject(policy, data.projectCode);
+          if (project) data.project = expenseProjectLabel(project);
           await assertExpenseDocumentsNotClaimed(submission.id, data.items);
         }
 

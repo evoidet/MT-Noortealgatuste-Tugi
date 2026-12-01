@@ -375,8 +375,17 @@ test("HTTP expense flow prepares real DOCX, sends once and finalizes without pub
   await database.createAttachment({ submissionId: id, uploaderId: user.id, originalName: "synthetic.pdf",
     mimeType: "application/pdf", kind: "primary", size: 21, storageName: "synthetic-local",
     sha256: "a".repeat(64) });
+  // A free-text project from an older draft must be replaced by a listed one.
+  const unlisted = await write("post", `/api/staff/submissions/${id}/submit`, {});
+  assert.equal(unlisted.status, 422);
+  assert.deepEqual(unlisted.body.fields, [{ field: "project", message: "Palun vali projekt loetelust." }]);
+  assert.equal(sent.length, 0);
+  assert.equal((await write("patch", `/api/staff/submissions/${id}`,
+    { data: { ...data, projectCode: "o01" } })).status, 200);
   const submitted = await write("post", `/api/staff/submissions/${id}/submit`, {});
   assert.equal(submitted.status, 200);
+  assert.equal(submitted.body.item.data.projectCode, "O01");
+  assert.equal(submitted.body.item.data.project, "O01 – Organisatsiooni üldtegevus ja areng");
   assert.equal(submitted.body.item.status, "SUBMITTED");
   assert.ok(submitted.body.item.submittedAt);
   assert.equal(sent.length, 1);
@@ -386,6 +395,69 @@ test("HTTP expense flow prepares real DOCX, sends once and finalizes without pub
   assert.equal(sent.length, 1);
   assert.equal((await write("patch", `/api/staff/submissions/${id}`, { data })).status, 403);
   assert.equal((await request(app).get(`/api/staff/submissions/${id}`).set("Cookie", cookie)).body.item.status, "SUBMITTED");
+});
+
+test("row-linked expense reports require a receipt and a payment proof per row; one proof may serve several rows", async (t) => {
+  const { engine, database, user } = await fixture(t, ["001", "002", "002a", "003", "004", "005", "006",
+    "007", "008", "009", "010", "011", "012", "013", "014", "015"]);
+  await engine.exec("DROP INDEX submissions_published_news_idx; ALTER TABLE submissions DROP COLUMN published_at");
+  database.withSubmissionLock = async (_id, work) => work();
+  const config = loadConfig({ environment: "test", appUrl: "http://localhost:3100",
+    googleCallbackUrl: "http://localhost:3100/api/staff/auth/google/callback",
+    allowedGoogleDomain: "example.test", allowedStaffEmails: [], adminEmails: [],
+    reimbursementRecipients: [{ email: "fixture@example.test", name: "Synthetic Staff" }],
+    financeNotificationEmail: "finance@example.test", storageDatabaseUrl: "postgresql://unused.invalid/test",
+    sessionSecret: "synthetic-session-secret-for-test-only-1234567890", blobReadWriteToken: "",
+    googleClientId: "", googleClientSecret: "", openAiApiKey: "",
+    smtpHost: "", smtpUser: "", smtpPassword: "", mailFrom: "", enableDevAuth: false });
+  await database.createSession({ tokenHash: createHash("sha256").update("row-links").digest("base64url"),
+    userId: user.id, expiresAt: new Date(Date.now() + 3600000).toISOString(), userAgentHash: null, ipHash: null });
+  const cookie = `${config.cookieName}=row-links`;
+  const sent = [];
+  const { app } = createStaffApp({ config, database,
+    privateAttachmentReader: async () => ({ buffer: Buffer.from("synthetic private PDF") }),
+    mailService: { async sendExpenseSubmitted(message) { sent.push(message); } }
+  });
+  const session = await request(app).get("/api/staff/session").set("Cookie", cookie);
+  assert.deepEqual(session.body.expensePolicy.rules, { requireReceiptPerRow: true, requirePaymentProof: true });
+  assert.ok(session.body.expensePolicy.projects.some((project) => project.code === "G01"));
+  assert.equal(session.body.expensePolicy.projects.some((project) => project.code === "E01"), false);
+  const write = (method, path, body) => request(app)[method](path).set("Cookie", cookie)
+    .set("X-CSRF-Token", session.body.csrfToken).send(body);
+  const id = (await write("post", "/api/staff/submissions", { type: "expense", data: {} })).body.item.id;
+  const attach = async (name) => (await database.createAttachment({ submissionId: id, uploaderId: user.id,
+    originalName: name, mimeType: "application/pdf", kind: "additional", size: 21,
+    storageName: `synthetic-${name}`, sha256: createHash("sha256").update(name).digest("hex") })).id;
+  const receiptA = await attach("tsekk-a.pdf");
+  const receiptB = await attach("tsekk-b.pdf");
+  const bank = await attach("pangavaljavote.pdf");
+  const row = (documentNumber, amount, receipts, payments) => ({ key: documentNumber, date: "2026-11-14",
+    documentNumber, vendor: "Takso", description: "Transport", amount,
+    receiptAttachmentIds: receipts, paymentAttachmentIds: payments });
+  const data = (items) => ({ project: "", projectCode: "G01", email: "fixture@example.test",
+    accountHolder: "Synthetic Staff", iban: "EE371010101010101010", expenseCategory: "Transport",
+    date: "2026-11-15", location: "Narva", activity: "Galal osalemine.", purpose: "Transport üritusele.",
+    result: "Osalesin.", items });
+
+  await write("patch", `/api/staff/submissions/${id}`, { data: data([
+    row("EE1326-1434735", 9.05, [receiptA], [bank]),
+    row("EE1326-1442291", 11.96, [], []),
+  ]) });
+  const incomplete = await write("post", `/api/staff/submissions/${id}/submit`, {});
+  assert.equal(incomplete.status, 422);
+  assert.deepEqual(incomplete.body.fields.map((issue) => issue.field), ["items.1.receipt", "items.1.payment"]);
+  assert.equal(sent.length, 0);
+
+  await write("patch", `/api/staff/submissions/${id}`, { data: data([
+    row("EE1326-1434735", 9.05, [receiptA], [bank]),
+    row("EE1326-1442291", 11.96, [receiptB], [bank]),
+  ]) });
+  const submitted = await write("post", `/api/staff/submissions/${id}/submit`, {});
+  assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+  assert.equal(submitted.body.item.data.amount, 21.01);
+  assert.equal(sent.length, 1);
+  // Generated document + three distinct files; the shared proof is sent once.
+  assert.equal(sent[0].attachments.length, 4);
 });
 
 test("Workspace member news draft, preview, submit and admin publication use the public news model", async (t) => {

@@ -94,7 +94,8 @@ const mailService = Object.freeze({
 
 function expenseData() {
   return {
-    project: "Noorte arengupäev",
+    project: "G01 – Noorte Tunnustusgala",
+    projectCode: "G01",
     person: "Mari Maasikas",
     email: "mari@noortetugi.ee",
     accountHolder: "Mari Maasikas",

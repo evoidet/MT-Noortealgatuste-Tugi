@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { detailLabels, optionalFieldLabels, termLabels } from "../public/financial-values.js";
 import { categoryId, financialFormat, projectNumber } from "./financial-validation.js";
+import { expensePolicy, expenseSettingsInput } from "./expense-policy.js";
 
 const termDefaults = z.object(Object.fromEntries(
   Object.keys(termLabels).map(key => [key, z.string().trim().max(1500).optional()]),
@@ -33,6 +34,9 @@ export const financialSettingsInput = z.object({
     invoice: invoice.optional(),
     quotation: quotation.optional(),
   })).max(50).refine(categories => new Set(categories.map(category => category.id)).size === categories.length),
+  // Kuluaruanne projects, approver and document rules. The invoice settings
+  // form omits this key; the route then keeps the saved value.
+  expense: expenseSettingsInput.optional(),
 });
 
 function organizationDefaults(kind, saved) {
@@ -58,5 +62,6 @@ export function financialSettings(saved) {
       quotation: organizationDefaults("quotation", config?.defaults?.quotation),
     },
     referencePolicy: config?.referencePolicy ?? { projectless: "year-sequence", projectCode: "" },
+    expense: expensePolicy(config?.expense),
   };
 }

@@ -125,7 +125,15 @@ const newsDraft = z.preprocess((input) => {
   ]));
 }, newsFields);
 
+// Attachment IDs linked to one expense row. One payment confirmation may be
+// linked to several rows.
+const attachmentIdList = z.array(z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9-]+$/))
+  .max(20).transform((ids) => [...new Set(ids)]);
+
 const expenseItem = z.object({
+  key: z.string().trim().max(64).regex(/^[A-Za-z0-9-]*$/).optional(),
+  receiptAttachmentIds: attachmentIdList.optional(),
+  paymentAttachmentIds: attachmentIdList.optional(),
   description: optionalText(500),
   provider: optionalText(240),
   vendor: optionalText(240),
@@ -148,6 +156,9 @@ const expenseDraft = z.object({
   documentNumber: identifier,
   documentDate: optionalDate,
   project: optionalText(240),
+  // Project code from the configured list (e.g. G01); "project" keeps the
+  // display label used by documents and older reports.
+  projectCode: z.string().trim().toUpperCase().regex(/^([A-Z]\d{2})?$/).optional().default(""),
   person: optionalText(200),
   claimantName: optionalText(200),
   personalCode: identifier,
@@ -258,7 +269,8 @@ function ensureFinal(type, data, options = {}) {
       throw Object.assign(new Error("Submission data is invalid."), { code: "VALIDATION_ERROR", issues });
     }
   } else if (type === "expense") {
-    requireValue("project", data.project);
+    // The display label is derived from projectCode when the report is submitted.
+    requireValue("project", data.project || data.projectCode);
     requireValue("person", data.person || data.claimantName);
     requireValue("email", data.email);
     requireValue("accountHolder", data.accountHolder);

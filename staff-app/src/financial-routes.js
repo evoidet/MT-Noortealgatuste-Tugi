@@ -161,6 +161,12 @@ export function financialRoutes({
   router.put("/settings", route(async (req, res) => {
     if (req.user.role !== "admin") return res.status(403).json({ error: "FORBIDDEN" });
     const { version, ...config } = financialSettingsInput.parse(req.body);
+    // Invoice and expense settings are edited separately; keep the part the
+    // request does not carry.
+    if (!config.expense) {
+      const current = await database.getFinancialSettings();
+      if (current?.config?.expense) config.expense = current.config.expense;
+    }
     const saved = await database.updateFinancialSettings({ version, config, actor: req.user.id });
     res.json(financialSettings(saved));
   }));
