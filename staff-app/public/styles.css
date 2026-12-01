@@ -2829,3 +2829,51 @@ body.staff-page .staff-news-preview .news-article-heading h1 {
 .resignation [aria-invalid="true"] { outline: 2px solid #9b2424; }
 .resignation-paper { max-width: 21cm; box-sizing: border-box; margin: 1rem 0; padding: clamp(1rem, 5vw, 3.5rem); background: #fff; color: #000; border: 1px solid #ccc; font-family: Arial, sans-serif; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .resignation-paper h3 { margin: 2rem 0; font-size: 1rem; color: #000; }
+
+/* Kuluaruanne: files linked to one expense row */
+.staff-expense-links .staff-field-label {
+  margin-bottom: 8px;
+}
+
+.staff-expense-link-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.staff-expense-link-columns > div {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.staff-checkbox--compact {
+  /* Contain the visually hidden input so it cannot widen the page. */
+  position: relative;
+  min-height: 0;
+  padding: 8px 10px;
+  align-items: center;
+  border-radius: 10px;
+  font-size: 0.9rem;
+}
+
+.staff-checkbox--compact > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.staff-checkbox input:focus-visible + .staff-checkbox-mark {
+  outline: 3px solid var(--staff-accent);
+  outline-offset: 2px;
+}
+
+.staff-link-empty {
+  color: var(--staff-muted, inherit);
+}
+
+@media (max-width: 640px) {
+  .staff-expense-link-columns {
+    grid-template-columns: 1fr;
+  }
+}

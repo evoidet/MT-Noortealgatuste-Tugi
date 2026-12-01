@@ -27,6 +27,7 @@ const state = {
   localNewsFile: null,
   localNewsImage: null,
   uploadedFiles: new Set(),
+  rowUploadLinks: new Map(),
   objectUrls: [],
   ai: {
     requestId: 0,
@@ -660,6 +661,7 @@ function resetFormState() {
   state.localNewsFile = null;
   state.localNewsImage = null;
   state.uploadedFiles = new Set();
+  state.rowUploadLinks = new Map();
   state.formType = null;
   state.editingId = null;
   state.createRequestKey = null;
@@ -1338,9 +1340,38 @@ function newsLinkRow(link = {}, index = 0) {
     </fieldset>`;
 }
 
+const EXPENSE_FILE_ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx,application/pdf,image/jpeg,image/png,image/webp";
+
+function expenseRowKey() {
+  const random = globalThis.crypto?.randomUUID?.().replace(/-/g, "");
+  return (random || `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`).slice(0, 24);
+}
+
+// Saved, ready attachments of the open report: the files a row can link to.
+function linkableExpenseAttachments() {
+  const attachments = Array.isArray(state.current?.attachments) ? state.current.attachments : [];
+  return attachments.filter((attachment) => attachment?.id &&
+    (!attachment.storageStatus || attachment.storageStatus === "ready"));
+}
+
+function expenseLinkList(key, role, selectedIds) {
+  const attachments = linkableExpenseAttachments();
+  if (!attachments.length) {
+    return `<small class="staff-link-empty">${escapeHtml(t("staff.expense.linkedFilesEmpty"))}</small>`;
+  }
+  const selected = new Set(selectedIds || []);
+  return attachments.map((attachment) => `
+    <label class="staff-checkbox staff-checkbox--compact">
+      <input type="checkbox" data-expense-link="${escapeHtml(role)}" value="${escapeHtml(attachment.id)}"${selected.has(attachment.id) ? " checked" : ""}>
+      <span class="staff-checkbox-mark" aria-hidden="true"></span>
+      <span>${escapeHtml(attachmentName(attachment))}</span>
+    </label>`).join("");
+}
+
 function expenseItemRow(item = {}, index = 0) {
+  const key = item.key || expenseRowKey();
   return `
-    <fieldset class="staff-line-item" data-line-item="expense">
+    <fieldset class="staff-line-item" data-line-item="expense" data-row-key="${escapeHtml(key)}">
       <legend>${escapeHtml(t("staff.expense.itemLegend", { number: index + 1 }))}</legend>
       <button class="staff-line-remove" type="button" data-action="remove-line" data-i18n-aria-label="staff.common.remove">
         <span aria-hidden="true">×</span>
@@ -1351,6 +1382,15 @@ function expenseItemRow(item = {}, index = 0) {
         ${field({ id: `expenseVendor${index}`, label: "staff.expense.vendor", value: item.vendor, required: true, requiredMessage: "staff.errors.expenseVendorRequired" })}
         ${field({ id: `expenseItemDescription${index}`, label: "staff.expense.itemDescription", value: item.description, required: true, wide: true, placeholder: "staff.expense.itemDescriptionPlaceholder", requiredMessage: "staff.errors.expenseDescriptionRequired" })}
         ${field({ id: `expenseItemAmount${index}`, label: "staff.common.amount", value: item.amount, type: "number", required: true, min: "0.01", step: "0.01", inputmode: "decimal", requiredMessage: "staff.errors.expenseAmountRequired", invalidMessage: "staff.errors.expenseAmountInvalid" })}
+        ${fileField({ id: `expenseReceiptFile${index}`, label: "staff.expense.receiptDocument", group: `expense-row:${key}:receipt`, accept: EXPENSE_FILE_ACCEPT, multiple: true, hint: "staff.expense.receiptDocumentHint" })}
+        ${fileField({ id: `expensePaymentFile${index}`, label: "staff.expense.paymentProof", group: `expense-row:${key}:payment`, accept: EXPENSE_FILE_ACCEPT, multiple: true, hint: "staff.expense.paymentProofHint" })}
+        <div class="staff-field staff-field--wide staff-expense-links">
+          <span class="staff-field-label"><span>${escapeHtml(t("staff.expense.linkedFiles"))}</span></span>
+          <div class="staff-expense-link-columns">
+            <div><strong>${escapeHtml(t("staff.expense.linkReceipt"))}</strong>${expenseLinkList(key, "receipt", item.receiptAttachmentIds)}</div>
+            <div><strong>${escapeHtml(t("staff.expense.linkPayment"))}</strong>${expenseLinkList(key, "payment", item.paymentAttachmentIds)}</div>
+          </div>
+        </div>
       </div>
     </fieldset>
   `;
@@ -1377,7 +1417,23 @@ function expenseForm(data) {
         </div>
       </div>
       <div class="staff-form-grid">
-        ${field({ id: "expenseProject", label: "staff.expense.project", value: data.project, required: true, maxLength: 240, placeholder: "staff.expense.projectPlaceholder", requiredMessage: "staff.errors.expenseProjectRequired" })}
+        ${selectField({
+          id: "expenseProject",
+          label: "staff.expense.project",
+          value: data.projectCode || "",
+          required: true,
+          hint: "staff.expense.projectHint",
+          requiredMessage: "staff.errors.expenseProjectRequired",
+          options: [
+            // An older free-text project is shown but cannot be submitted.
+            { value: "", labelText: data.project && !data.projectCode
+              ? t("staff.expense.projectLegacy", { value: data.project })
+              : t("staff.expense.projectSelectPlaceholder") },
+            ...(state.session?.expensePolicy?.projects || []).map((project) => ({
+              value: project.code, labelText: project.label
+            }))
+          ]
+        })}
         ${selectField({
           id: "expenseReimbursementRecipient",
           label: "staff.expense.reimbursementRecipient",
@@ -1434,8 +1490,7 @@ function expenseForm(data) {
         </div>
       </div>
       <div class="staff-form-grid">
-        ${fileField({ id: "expensePrimaryDocument", label: "staff.expense.primaryDocument", group: "expense-primary", accept: ".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx,application/pdf,image/jpeg,image/png,image/webp", hint: "staff.expense.primaryDocumentHint" })}
-        ${fileField({ id: "expenseAdditionalDocuments", label: "staff.expense.additionalDocuments", group: "expense-additional", accept: ".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx,application/pdf,image/jpeg,image/png,image/webp", multiple: true, hint: "staff.expense.additionalDocumentsHint" })}
+        ${fileField({ id: "expenseAdditionalDocuments", label: "staff.expense.otherDocuments", group: "expense-additional", accept: EXPENSE_FILE_ACCEPT, multiple: true, hint: "staff.expense.otherDocumentsHint" })}
       </div>
     </section>
   `;
@@ -1681,7 +1736,12 @@ function collectNewsData() {
 }
 
 function collectExpenseItems() {
+  const linked = (row, role) => [...row.querySelectorAll(`[data-expense-link="${role}"]:checked`)]
+    .map((input) => input.value);
   return [...document.querySelectorAll('[data-line-item="expense"]')].map((row) => ({
+    key: row.dataset.rowKey || expenseRowKey(),
+    receiptAttachmentIds: linked(row, "receipt"),
+    paymentAttachmentIds: linked(row, "payment"),
     date: row.querySelector('[id^="expenseItemDate"]')?.value || "",
     documentNumber: row.querySelector('[id^="expenseDocumentNumber"]')?.value?.trim() || "",
     vendor: row.querySelector('[id^="expenseVendor"]')?.value?.trim() || "",
@@ -1695,8 +1755,12 @@ function collectExpenseData() {
   const reimbursementRecipientEmail = inputValue("expenseReimbursementRecipient");
   const reimbursementRecipient = (state.session?.reimbursementRecipients || [])
     .find((recipient) => recipient.email === reimbursementRecipientEmail);
+  const projectCode = inputValue("expenseProject");
+  const project = (state.session?.expensePolicy?.projects || []).find((entry) => entry.code === projectCode);
   return {
-    project: inputValue("expenseProject"),
+    projectCode,
+    // Keep an older free-text value until a listed project is chosen.
+    project: project?.label || (projectCode ? projectCode : state.current?.data?.project || ""),
     person: reimbursementRecipient?.name || "",
     reimbursementRecipientEmail,
     email: inputValue("expenseContactEmail"),
@@ -1712,7 +1776,7 @@ function collectExpenseData() {
     result: inputValue("expenseResult"),
     participants: inputValue("expenseParticipants"),
     items,
-    amount: items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
+    amount: items.reduce((sum, item) => sum + Math.round((Number(item.amount) || 0) * 100), 0) / 100
   };
 }
 
@@ -1907,13 +1971,32 @@ function previewAttachments() {
   return [...persisted, ...pending];
 }
 
+// "expense-row:<rowKey>:receipt|payment" groups upload files for one row.
+function expenseRowGroup(group) {
+  const match = /^expense-row:([A-Za-z0-9-]+):(receipt|payment)$/.exec(group);
+  return match ? { key: match[1], role: match[2] } : null;
+}
+
 async function uploadPendingFiles(submissionId) {
+  const hasRowGroups = [...state.pendingFiles.keys()].some((group) => expenseRowGroup(group));
+  const liveRows = new Set(hasRowGroups && typeof document.querySelectorAll === "function"
+    ? [...document.querySelectorAll('[data-line-item="expense"]')].map((row) => row.dataset.rowKey)
+    : []);
   for (const [group, groupFiles] of state.pendingFiles.entries()) {
     const kind = group.endsWith("-primary") || group === "news-main" ? "primary" : "additional";
+    const rowGroup = expenseRowGroup(group);
+    // Files chosen on a row that was removed before saving are not uploaded.
+    if (rowGroup && liveRows.size && !liveRows.has(rowGroup.key)) continue;
     const files = groupFiles.filter((file) => !state.uploadedFiles.has(fileFingerprint(file)));
     for (const file of files) {
       try {
-        await api.uploadAttachment(submissionId, file, kind);
+        const uploaded = await api.uploadAttachment(submissionId, file, kind);
+        const attachmentId = uploaded?.attachment?.id || uploaded?.item?.id || uploaded?.id;
+        // Remembered across retries: a later save still links an upload whose
+        // follow-up data save failed.
+        if (rowGroup && attachmentId) {
+          state.rowUploadLinks.set(fileFingerprint(file), { ...rowGroup, id: attachmentId });
+        }
       } catch (error) {
         if (!group.startsWith("news-") ||
             ([401, 403].includes(error.status) && error.code !== "BLOB_UPLOAD_FAILED")) throw error;
@@ -1966,12 +2049,40 @@ async function saveData(type, data) {
   }
 
   await uploadPendingFiles(saved.id || state.editingId);
+  let savedData = cleanData;
+  if (type === "expense" && state.rowUploadLinks.size && Array.isArray(cleanData.items)) {
+    const linkedData = linkUploadedExpenseFiles(cleanData);
+    if (JSON.stringify(linkedData) !== JSON.stringify(cleanData)) {
+      const payload = await api.updateSubmission(saved.id || state.editingId, linkedData);
+      saved = normalizeSubmission(extractSubmission(payload)) || saved;
+      savedData = linkedData;
+    }
+  }
   state.current = {
     ...saved,
     type,
-    data: cleanData
+    data: savedData
   };
+  if (type === "expense" && state.preview?.type === "expense") {
+    state.preview = { ...state.preview, data: savedData };
+  }
   return state.current;
+}
+
+function linkUploadedExpenseFiles(data) {
+  const links = [...state.rowUploadLinks.values()];
+  return {
+    ...data,
+    items: data.items.map((item) => {
+      const add = (role, ids = []) => [...new Set([...ids,
+        ...links.filter((link) => link.key === item.key && link.role === role).map((link) => link.id)])];
+      return {
+        ...item,
+        receiptAttachmentIds: add("receipt", item.receiptAttachmentIds),
+        paymentAttachmentIds: add("payment", item.paymentAttachmentIds)
+      };
+    })
+  };
 }
 
 async function saveDraft(button) {
@@ -2149,7 +2260,11 @@ async function savePreview(button, submit = false) {
   if (state.formOperation || !state.preview) return;
   if (state.deliveryError === "SUBMISSION_DELIVERY_UNCERTAIN") return;
   if (submit && state.submitting) return;
-  if (submit && state.preview.type === "expense" && !hasPrimaryExpenseDocument()) {
+  // Row-linked reports are checked per row by the server; older reports keep
+  // the single primary-document requirement.
+  const rowLinkedExpense = (state.preview.data?.items || []).some((item) =>
+    Array.isArray(item?.receiptAttachmentIds));
+  if (submit && state.preview.type === "expense" && !rowLinkedExpense && !hasPrimaryExpenseDocument()) {
     showToast("staff.errors.primaryAttachmentRequired", "error");
     return;
   }
