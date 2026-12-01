@@ -357,7 +357,7 @@ test("HTTP expense flow prepares real DOCX, sends once and finalizes without pub
   assert.match(id, /^[0-9a-f-]{36}$/);
   const data = { project: "Synthetic workshop", person: "client text is not trusted",
     reimbursementRecipientEmail: "other@example.test", email: "other@example.test",
-    accountHolder: "Other Recipient", iban: "EE101010101010101010",
+    accountHolder: "Other Recipient", iban: "EE371010101010101010",
     expenseCategory: "Materials", date: "2026-09-01",
     location: "Tallinn", activity: "Hosted a workshop.", purpose: "Materials for the workshop.",
     result: "Ten participants completed the activity.", items: [{ date: "2026-09-01",
@@ -723,4 +723,31 @@ test("Drive archive migration stores retry state without changing submissions or
   const indexes = await engine.query(`SELECT indexname FROM pg_indexes
     WHERE indexname IN ('submission_drive_archives_status_idx', 'invoice_drive_archives_status_idx')`);
   assert.equal(indexes.rows.length, 2);
+});
+
+test("claimed expense items exclude drafts, rejected reports and the report itself", async (t) => {
+  const { database, user } = await fixture(t);
+  const item = (documentNumber) => ({ date: "2026-11-14", documentNumber, vendor: "Takso",
+    description: "Transport", amount: 9.05, requestedEUR: 9.05, totalEUR: 9.05 });
+  const create = async (documentNumber, status) => {
+    const submission = await database.createSubmission({ type: "expense", creatorId: user.id,
+      data: { project: "G01", items: [item(documentNumber)] },
+      reimbursementRecipientEmail: user.email, reimbursementRecipientName: user.name });
+    if (status !== "DRAFT") {
+      await database.setSubmissionStatus({ id: submission.id, status, userId: user.id, event: status });
+    }
+    return submission;
+  };
+  const own = await create("OWN-1", "SUBMITTED");
+  await create("DRAFT-1", "DRAFT");
+  await create("REJECTED-1", "REJECTED");
+  await create("RETURNED-1", "NEEDS_CHANGES");
+  await create("APPROVED-1", "APPROVED");
+  // A legacy row without an items array must not break the query.
+  const legacy = await database.createSubmission({ type: "expense", creatorId: user.id,
+    data: { project: "O01" }, reimbursementRecipientEmail: user.email, reimbursementRecipientName: user.name });
+  await database.setSubmissionStatus({ id: legacy.id, status: "SUBMITTED", userId: user.id, event: "SUBMITTED" });
+
+  const claimed = await database.listClaimedExpenseItems(own.id);
+  assert.deepEqual(claimed.map(({ item }) => item.documentNumber).sort(), ["APPROVED-1", "RETURNED-1"]);
 });

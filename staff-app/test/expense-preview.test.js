@@ -12,7 +12,7 @@ function expense(overrides = {}) {
     person: "Saved recipient",
     email: "recipient@example.test",
     accountHolder: "Saved recipient",
-    iban: "EE101010101010101010",
+    iban: "EE371010101010101010",
     expenseCategory: "Materjalid",
     date: "2026-09-08",
     location: "Jõhvi",
@@ -53,7 +53,7 @@ test("preview preserves gross, requested, excluded and foreign-currency amounts 
   const data = validateSubmissionData("expense", expense({
     necessity: "Eraldi põhjendus.", participants: "18 noort ja 2 juhendajat.",
     claimantRole: "Vabatahtlik", expenseCategory: "Materjalid", fundingSource: "Tegevuseelarve",
-    period: "September 2026", route: "Narva–Jõhvi", iban: "EE101010101010101010",
+    period: "September 2026", route: "Narva–Jõhvi", iban: "EE371010101010101010",
     items: [{ date: "2026-09-07", sourceDocument: "receipt.pdf", provider: "Example Oy",
       description: "Supplies", currency: "USD", originalTotal: 100, totalEUR: 92,
       requestedEUR: 90, ineligibleEUR: 1, previouslyReimbursedEUR: 1 }]
@@ -61,7 +61,7 @@ test("preview preserves gross, requested, excluded and foreign-currency amounts 
   const html = renderExpensePreview(data);
   for (const value of ["100 USD / 92,00 €", "90,00 €", "2,00 €", "receipt.pdf",
     "Eraldi põhjendus.", "18 noort ja 2 juhendajat.", "Vabatahtlik", "Materjalid",
-    "Tegevuseelarve", "September 2026", "Narva–Jõhvi", "EE101010101010101010"]
+    "Tegevuseelarve", "September 2026", "Narva–Jõhvi", "EE371010101010101010"]
   ) assert.ok(html.includes(value), `Missing saved value: ${value}`);
   assert.doesNotMatch(html, /Kulu toetas noorte osalust\./);
 });

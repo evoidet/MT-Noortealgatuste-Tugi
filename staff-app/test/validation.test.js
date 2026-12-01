@@ -46,7 +46,7 @@ function validExpense(overrides = {}) {
     person: "Mari Maasikas",
     email: "mari@noortetugi.ee",
     accountHolder: "Mari Maasikas",
-    iban: "EE101010101010101010",
+    iban: "EE371010101010101010",
     expenseCategory: "Materjalid",
     date: "2026-08-29",
     location: "Narva",
@@ -126,13 +126,68 @@ test("final expense validation requires contact, bank details and expense type",
 
 test("expense IBAN is validated and stored once in canonical form", () => {
   const result = validateSubmissionData("expense", validExpense({
-    iban: "ee10 1010 1010 1010 1010",
+    iban: "ee37 1010 1010 1010 1010",
   }), { final: true });
-  assert.equal(result.iban, "EE101010101010101010");
+  assert.equal(result.iban, "EE371010101010101010");
   assert.throws(
     () => validateSubmissionData("expense", validExpense({ iban: "EE12" }), { final: true }),
     { code: "VALIDATION_ERROR" },
   );
+});
+
+test("final expense validation rejects an IBAN with wrong check digits, drafts keep it", () => {
+  // One digit changed: the format is valid, the mod-97 checksum is not.
+  const draft = validateSubmissionData("expense", validExpense({ iban: "EE381010101010101010" }));
+  assert.equal(draft.iban, "EE381010101010101010");
+  const error = captureValidationError(
+    () => validateSubmissionData("expense", validExpense({ iban: "EE381010101010101010" }), { final: true }),
+    "INCOMPLETE_SUBMISSION",
+  );
+  assert.deepEqual(error.fields, [{ field: "iban", reason: "invalid_checksum" }]);
+});
+
+test("final expense validation flags the same receipt twice in one report", () => {
+  const row = { date: "2026-11-14", documentNumber: "EE1326-1434735", vendor: "Takso", description: "Transport", amount: 9.05 };
+  const error = captureValidationError(
+    () => validateSubmissionData("expense", validExpense({
+      items: [row, { ...row, documentNumber: "ee1326 1434735", description: "Sama tšekk" }],
+    }), { final: true }),
+    "INCOMPLETE_SUBMISSION",
+  );
+  assert.deepEqual(error.fields, [{ field: "items.1.documentNumber", reason: "duplicate" }]);
+  // Same number with a different amount is a different document.
+  validateSubmissionData("expense", validExpense({
+    items: [row, { ...row, amount: 11.96 }],
+  }), { final: true });
+});
+
+test("final expense validation rejects future expense dates in Tallinn time", () => {
+  const now = new Date("2026-11-30T22:30:00Z"); // 00:30 on 01.12 in Tallinn (UTC+2)
+  validateSubmissionData("expense", validExpense({
+    date: "2026-12-01",
+    items: [{ date: "2026-12-01", documentNumber: "T1", vendor: "Pood", description: "Kulu", amount: 1 }],
+  }), { final: true, now });
+  const error = captureValidationError(
+    () => validateSubmissionData("expense", validExpense({
+      date: "2026-12-01",
+      items: [{ date: "2026-12-02", documentNumber: "T1", vendor: "Pood", description: "Kulu", amount: 1 }],
+    }), { final: true, now }),
+    "INCOMPLETE_SUBMISSION",
+  );
+  assert.deepEqual(error.fields, [{ field: "items.0.date", reason: "future_date" }]);
+});
+
+test("expense totals are summed in whole cents", () => {
+  const result = validateSubmissionData("expense", validExpense({
+    items: [
+      { date: "2026-11-14", documentNumber: "A1", vendor: "Pood", description: "A", amount: 0.1 },
+      { date: "2026-11-14", documentNumber: "A2", vendor: "Pood", description: "B", amount: 0.2 },
+      { date: "2026-11-15", documentNumber: "A3", vendor: "Pood", description: "C", amount: "9.05" },
+      { date: "2026-11-15", documentNumber: "A4", vendor: "Pood", description: "D", amount: 11.96 },
+    ],
+  }), { final: true });
+  assert.equal(result.amount, 21.31);
+  assert.equal(result.requestedTotalEUR, 21.31);
 });
 
 test("final expense validation reports every incomplete line-item field", () => {

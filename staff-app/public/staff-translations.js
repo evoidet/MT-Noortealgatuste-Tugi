@@ -181,6 +181,7 @@
     "staff.errors.expenseAccountHolderRequired": ["Sisesta pangakonto omaniku nimi.", "Enter the bank account holder's name.", "Укажите имя владельца банковского счёта."],
     "staff.errors.expenseIbanRequired": ["Sisesta IBAN, kuhu hüvitis kantakse.", "Enter the IBAN for the reimbursement.", "Укажите IBAN для перечисления возмещения."],
     "staff.errors.expenseIbanInvalid": ["Sisesta korrektne IBAN (2 riigitähte, 2 kontrollnumbrit ja kontonumber).", "Enter a valid IBAN (2 country letters, 2 check digits and account number).", "Укажите корректный IBAN (2 буквы страны, 2 контрольные цифры и номер счёта)."],
+    "staff.errors.expenseIbanChecksum": ["IBAN-i kontrollnumber ei klapi. Kontrolli, et kontonumber on õigesti sisestatud.", "The IBAN check digits do not match. Check that the account number is entered correctly.", "Контрольные цифры IBAN не совпадают. Проверьте, правильно ли введён номер счёта."],
     "staff.errors.expenseProjectRequired": ["Sisesta tegevuse või projekti nimi.", "Enter the activity or project name.", "Укажите название деятельности или проекта."],
     "staff.errors.expenseCategoryRequired": ["Sisesta kulu liik.", "Enter the expense type.", "Укажите вид расхода."],
     "staff.errors.expenseDateRequired": ["Sisesta aruande kuupäev.", "Enter the report date.", "Укажите дату отчёта."],

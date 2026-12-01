@@ -62,7 +62,7 @@ function expenseData(overrides = {}) {
     recipientName: "Õie Testkasutaja",
     email: "oie@example.test",
     accountHolder: "Õie Testkasutaja",
-    iban: "EE101010101010101010",
+    iban: "EE371010101010101010",
     activityName: "Õppepäev",
     expenseType: "Materjalid",
     whereWhen: "12.09.2026 Jõhvis",
@@ -142,7 +142,7 @@ test("expense output contains actual values and attachments but no sample instru
       role: "vabatahtlik",
       email: "juri@example.ee",
       accountHolder: "Jüri Põld",
-      iban: "EE101010101010101010",
+      iban: "EE371010101010101010",
     },
     activityName: "Noorte arengupäev",
     expenseType: "transport ja materjalid",
@@ -196,7 +196,7 @@ test("expense output contains actual values and attachments but no sample instru
   }
   assert.equal(text.includes("999 999"), false, "client-computed requested total leaked into the report");
   assertFinanceConfirmation(text, "45,20 €");
-  assert.ok(text.includes("kulud kokku 45,20 € arvelduskontole EE101010101010101010."));
+  assert.ok(text.includes("kulud kokku 45,20 € arvelduskontole EE371010101010101010."));
   const applicantSignature = text.slice(text.indexOf("4. Hüvitise saaja allkiri"), text.indexOf("5. Lisad"));
   assert.ok(applicantSignature.includes("Digitaalselt allkirjastatud"));
   assert.ok(applicantSignature.includes("29.08.2026"));
@@ -207,7 +207,7 @@ test("expense output contains actual values and attachments but no sample instru
 });
 
 test("expense output reuses one IBAN in the contact row and reimbursement sentence", async () => {
-  const iban = "EE101010101010101010";
+  const iban = "EE371010101010101010";
   const result = await generateExpenseReportDocument(expenseData({
     iban,
     accountHolder: "Mihhail Semiyanov",
@@ -241,7 +241,7 @@ test("current UI expense data remains generator-valid after final normalization"
     person: "Mari Maasikas",
     email: "mari@noortetugi.ee",
     accountHolder: "Sofia Germ",
-    iban: "EE101010101010101010",
+    iban: "EE371010101010101010",
     expenseCategory: "Materjalid",
     date: "2026-08-29",
     location: "Narva",
@@ -281,7 +281,7 @@ test("accepted foreign-currency and reimbursement aliases render consistently", 
     person: "Mari Maasikas",
     email: "mari@noortetugi.ee",
     accountHolder: "Mari Maasikas",
-    iban: "EE101010101010101010",
+    iban: "EE371010101010101010",
     expenseCategory: "Materjalid",
     date: "2026-08-29",
     location: "Helsingi",
@@ -332,7 +332,7 @@ test("new expense signature blocks use digital signing placeholders without impl
   assert.ok(applicantSignature.includes("Digitaalallkirja ajatempel"));
   assert.equal(applicantSignature.includes("12.09.2026"), false, "document date must not stand in for a signing date");
   assert.ok(text.includes("Lisad puuduvad"));
-  assert.ok(text.includes("arvelduskontole EE101010101010101010."));
+  assert.ok(text.includes("arvelduskontole EE371010101010101010."));
   assert.doesNotMatch(text, /undefined|null|\{[\/#]?[A-Za-z][A-Za-z0-9]*\}/);
   assert.equal((documentXml.match(/<w:sectPr\b/g) || []).length, 1);
 });
@@ -451,7 +451,8 @@ test("maximum supported expense field lengths and fifty rows survive validation 
     fundingSource: longText("Rahastus", 240),
     accountHolder: longText("Kontoomanik", 200),
     phone: "+" + "0".repeat(59),
-    iban: "EE" + "0".repeat(32),
+    // Maximum-length fictitious IBAN (34 characters) with a valid checksum.
+    iban: "EE97000000000000000000000000000001",
     items: Array.from({ length: 50 }, (_, index) => ({
       date: "2026-09-11",
       sourceDocument: longText(`Alus${index + 1}`, 240),
@@ -503,7 +504,7 @@ test("expense generator rejects line-item totals that cannot reconcile", async (
         documentNumber: "KA-1",
         documentDate: "2026-08-29",
         recipientName: "Test User",
-        iban: "EE101010101010101010",
+        iban: "EE371010101010101010",
         activityName: "Test",
         whereWhen: "Test",
         activitiesAndRole: "Test",
@@ -556,7 +557,7 @@ test("supported expense role, category and period fields appear in the report", 
     person: "Test Person",
     email: "test@example.test",
     accountHolder: "Test Person",
-    iban: "EE101010101010101010",
+    iban: "EE371010101010101010",
     date: "2026-08-29",
     location: "Narva",
     period: "August 2026",

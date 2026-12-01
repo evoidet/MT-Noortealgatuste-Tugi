@@ -1013,6 +1013,25 @@ export function openDatabase(storageDatabaseUrl, options = {}) {
       return result.rows[0]?.delivered === true;
     },
 
+    // Expense rows already claimed by other reports. Drafts and rejected
+    // reports do not claim a document; returned (NEEDS_CHANGES) ones still do.
+    async listClaimedExpenseItems(excludeSubmissionId) {
+      const result = await pool.query(`
+        SELECT s.id AS submission_id, item.value AS item
+        FROM submissions s
+        CROSS JOIN LATERAL jsonb_array_elements(
+          CASE WHEN jsonb_typeof(s.data_json -> 'items') = 'array'
+            THEN s.data_json -> 'items' ELSE '[]'::jsonb END
+        ) AS item(value)
+        WHERE s.type = 'expense' AND s.id <> $1
+          AND s.status NOT IN ('DRAFT', 'REJECTED')
+      `, [excludeSubmissionId]);
+      return result.rows.map((row) => ({
+        submissionId: row.submission_id,
+        item: typeof row.item === "string" ? JSON.parse(row.item) : row.item
+      }));
+    },
+
     async getExpenseDeliveryState(submissionId, deliveryKey = null) {
       const result = await pool.query(`
         SELECT action

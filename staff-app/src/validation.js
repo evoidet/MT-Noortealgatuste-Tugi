@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { isValidIban, normalizeIban } from "../public/document-values.js";
+import { expenseDocumentKey, isIbanChecksumValid, isValidIban, normalizeIban } from "../public/document-values.js";
+
+// Calendar date in Estonia; expense dates are entered as local dates.
+function tallinnToday(now = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Tallinn" }).format(now);
+}
+
+const toCentsExact = (value) => Math.round(Number(value || 0) * 100);
 
 const optionalText = (maximum) => z.string().trim().max(maximum).optional().default("");
 const requiredText = (maximum) => z.string().trim().min(1).max(maximum);
@@ -211,8 +218,17 @@ function paragraphs(value) {
     .filter(Boolean);
 }
 
-function ensureFinal(type, data) {
+/**
+ * @param {string} type
+ * @param {any} data
+ * @param {{ now?: Date }} [options]
+ */
+function ensureFinal(type, data, options = {}) {
+  const { now } = options;
   const missing = [];
+  // Field-specific problems other than "required"; reported together with
+  // missing fields so the user sees every correction in one pass.
+  const invalid = [];
   const requireValue = (key, value) => {
     if (value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0)) {
       missing.push(key);
@@ -269,6 +285,27 @@ function ensureFinal(type, data) {
     if (!(data.requestedTotalEUR > 0 || data.amount > 0 || data.items.some((item) => item.requestedEUR > 0))) {
       missing.push("amount");
     }
+    if (data.iban && !isIbanChecksumValid(data.iban)) {
+      invalid.push({ field: "iban", reason: "invalid_checksum" });
+    }
+    const today = tallinnToday(now);
+    if (data.date && data.date > today) invalid.push({ field: "date", reason: "future_date" });
+    const seenDocuments = new Set();
+    data.items.forEach((item, index) => {
+      const itemDate = item.date || item.expenseDate;
+      if (itemDate && itemDate > today) {
+        invalid.push({ field: `items.${index}.date`, reason: "future_date" });
+      }
+      if (item.currency && item.currency !== "EUR" && !(item.originalTotal > 0)) {
+        invalid.push({ field: `items.${index}.currency`, reason: "original_amount_required" });
+      }
+      const key = expenseDocumentKey(item);
+      if (key && seenDocuments.has(key)) {
+        invalid.push({ field: `items.${index}.documentNumber`, reason: "duplicate" });
+      } else if (key) {
+        seenDocuments.add(key);
+      }
+    });
   } else if (type === "invoice") {
     requireValue("invoiceNumber", data.invoiceNumber);
     requireValue("client", data.client || data.clientName);
@@ -291,15 +328,21 @@ function ensureFinal(type, data) {
       missing.push("dueDate");
     }
   }
-  if (missing.length) {
+  if (missing.length || invalid.length) {
     const error = new Error("Submission is incomplete.");
     error.code = "INCOMPLETE_SUBMISSION";
-    error.fields = [...new Set(missing)];
+    error.fields = [...new Set(missing), ...invalid];
     throw error;
   }
 }
 
-export function validateSubmissionData(type, input, { final = false } = {}) {
+/**
+ * @param {string} type
+ * @param {unknown} input
+ * @param {{ final?: boolean, now?: Date }} [options]
+ */
+export function validateSubmissionData(type, input, options = {}) {
+  const { final = false, now } = options;
   const schema = schemas[type];
   if (!schema) {
     const error = new Error("Unsupported submission type.");
@@ -341,7 +384,7 @@ export function validateSubmissionData(type, input, { final = false } = {}) {
     if (!result.data.goal && result.data.purpose) result.data.goal = result.data.purpose;
     if (result.data.items.length) {
       result.data.items = result.data.items.map((item) => {
-        const requestedEUR = Number((item.requestedEUR || item.amount || 0).toFixed(2));
+        const requestedEUR = toCentsExact(item.requestedEUR || item.amount) / 100;
         // Old drafts can already contain synthetic zeroes for totalEUR and
         // originalTotal. Prefer the first positive gross alias, then the UI's
         // single amount field, and persist one canonical gross value.
@@ -351,13 +394,12 @@ export function validateSubmissionData(type, input, { final = false } = {}) {
           ...item,
           provider: item.provider || item.vendor,
           sourceDocumentNumber: item.sourceDocumentNumber || item.documentNumber || item.sourceDocument,
-          totalEUR: Number(Number(grossSource).toFixed(2)),
+          totalEUR: toCentsExact(grossSource) / 100,
           requestedEUR
         };
       });
-      result.data.amount = Number(
-        result.data.items.reduce((sum, item) => sum + item.requestedEUR, 0).toFixed(2)
-      );
+      // Sum whole cents: 0.1 + 0.2 style float drift never reaches the total.
+      result.data.amount = result.data.items.reduce((sum, item) => sum + toCentsExact(item.requestedEUR), 0) / 100;
       result.data.requestedTotalEUR = result.data.amount;
     }
   }
@@ -387,7 +429,7 @@ export function validateSubmissionData(type, input, { final = false } = {}) {
       throw Object.assign(new Error("Submission data is invalid."), { code: "VALIDATION_ERROR", issues });
     }
   }
-  if (final) ensureFinal(type, result.data);
+  if (final) ensureFinal(type, result.data, { now });
   return result.data;
 }
 

@@ -1,5 +1,5 @@
 import { api, ApiError, setCsrfToken } from "./api.js";
-import { isValidIban, normalizeIban } from "./document-values.js";
+import { isIbanChecksumValid, isValidIban, normalizeIban } from "./document-values.js";
 import { prepareNewsImage, saveNewsImageToDirectory } from "./news-local-image.js";
 import {
   contentToParagraphs,
@@ -1860,6 +1860,8 @@ function validateCurrentForm() {
         iban.setCustomValidity(iban.dataset?.requiredMessage || t("staff.errors.expenseIbanRequired"));
       } else if (!isValidIban(iban.value)) {
         iban.setCustomValidity(iban.dataset?.invalidMessage || t("staff.errors.expenseIbanInvalid"));
+      } else if (!isIbanChecksumValid(iban.value)) {
+        iban.setCustomValidity(t("staff.errors.expenseIbanChecksum"));
       }
     }
   }

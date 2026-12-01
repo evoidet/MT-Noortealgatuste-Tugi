@@ -98,7 +98,7 @@ function expenseData() {
     person: "Mari Maasikas",
     email: "mari@noortetugi.ee",
     accountHolder: "Mari Maasikas",
-    iban: "EE101010101010101010",
+    iban: "EE371010101010101010",
     expenseCategory: "Materjalid",
     date: "2026-08-29",
     location: "Narva",
@@ -316,6 +316,52 @@ test("missing primary expense attachment is a field-level 422 error", async () =
   }]);
   assert.equal(documentCalls, 0);
   assert.equal(database.operations.includes("status"), false);
+});
+
+test("a receipt already claimed by another report blocks submission without naming that report", async () => {
+  const config = testConfig();
+  const database = expenseRouteDatabase();
+  database.listClaimedExpenseItems = async (excludedId) => {
+    assert.equal(excludedId, database.current.id);
+    return [{ submissionId: "other-report", item: { documentNumber: "tsekk 1", totalEUR: 12.35 } }];
+  };
+  let mailCalls = 0;
+  let documentCalls = 0;
+  const { app } = createStaffApp({
+    config,
+    database,
+    mailService: { async sendExpenseSubmitted() { mailCalls += 1; } },
+    documentGenerator: async () => { documentCalls += 1; return null; },
+  });
+
+  const response = await authenticatedSubmissionRequest(app, config, database.current.id);
+  assert.equal(response.status, 422);
+  assert.deepEqual(response.body.fields, [{
+    field: "items.0.documentNumber",
+    message: "Kulu 1 dokumendi number: see kuludokument on juba esitatud teises kuluaruandes. " +
+      "Kui osa kulust on juba hüvitatud, märgi see summa real eraldi.",
+  }]);
+  assert.doesNotMatch(JSON.stringify(response.body), /other-report/);
+  assert.equal(mailCalls, 0);
+  assert.equal(documentCalls, 0);
+  assert.equal(database.operations.includes("status"), false);
+});
+
+test("a declared partial earlier reimbursement allows the same receipt again", async () => {
+  const config = testConfig();
+  const database = expenseRouteDatabase();
+  database.current.data.items[0].previouslyReimbursedEUR = 5;
+  database.listClaimedExpenseItems = async () => [
+    { submissionId: "other-report", item: { documentNumber: "TSEKK-1", totalEUR: 12.35 } },
+  ];
+  const { app } = createStaffApp({
+    config,
+    database,
+    mailService,
+    documentGenerator: async () => { throw new DocumentValidationError("stop after duplicate check", { field: "document" }); },
+  });
+  const response = await authenticatedSubmissionRequest(app, config, database.current.id);
+  assert.equal(response.body.error, "DOCUMENT_VALIDATION_ERROR");
 });
 
 test("successful expense submission without an OpenAI key sends generated and uploaded attachments before status changes", async () => {

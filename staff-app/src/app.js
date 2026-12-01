@@ -48,6 +48,7 @@ import {
   validateClientUploadMetadata,
   verifyClientUploadedFile
 } from "./storage.js";
+import { expenseDocumentKey } from "../public/document-values.js";
 import { aiRequestSchema, newsUrlValidationMessages, reviewSchema, validateSubmissionData } from "./validation.js";
 
 const sourceDirectory = dirname(fileURLToPath(import.meta.url));
@@ -180,7 +181,8 @@ function validationFieldLabel(field) {
       documentNumber: "dokumendi number",
       vendor: "müüja või teenuseosutaja",
       description: "kirjeldus",
-      amount: "summa"
+      amount: "summa",
+      currency: "valuuta"
     };
     return `Kulu ${number} ${labels[item[2]] || "väli"}`;
   }
@@ -192,6 +194,19 @@ function userValidationMessage(field, reason) {
   if (field === "attachments") return "Palun lisa peamine kuludokument.";
   if (field === "items") return "Palun lisa vähemalt üks korrektne kulurida.";
   if (field === "email" && reason !== "required") return "Palun sisesta korrektne e-posti aadress.";
+  if (field === "iban" && reason === "invalid_checksum") {
+    return "IBAN-i kontrollnumber ei klapi. Kontrolli, et kontonumber on õigesti sisestatud.";
+  }
+  if (reason === "duplicate") {
+    return `${label}: sama kuludokument (sama number ja summa) on selles aruandes juba olemas.`;
+  }
+  if (reason === "duplicate_other_report") {
+    return `${label}: see kuludokument on juba esitatud teises kuluaruandes. Kui osa kulust on juba hüvitatud, märgi see summa real eraldi.`;
+  }
+  if (reason === "future_date") return `${label}: kuupäev ei saa olla tulevikus.`;
+  if (reason === "original_amount_required") {
+    return `${label}: välisvaluutas kulu puhul lisa summa algses valuutas ja eurodes.`;
+  }
   if (field === "iban" && reason !== "required") return "Palun sisesta korrektne IBAN.";
   if (reason === "amount_reconciliation") {
     return `${label}: hüvitatav ja mittehüvitatav osa ei tohi kokku ületada kulu kogusummat.`;
@@ -659,6 +674,25 @@ export function createStaffApp({
         : error,
       fallback
     );
+  }
+
+  // A receipt (same number and gross amount) may be claimed by only one
+  // report, unless the row declares the part already reimbursed elsewhere.
+  // The response names the row only, never the other report or its author.
+  async function assertExpenseDocumentsNotClaimed(submissionId, items = []) {
+    if (typeof database.listClaimedExpenseItems !== "function") return;
+    const claimed = new Set((await database.listClaimedExpenseItems(submissionId))
+      .map(({ item }) => expenseDocumentKey(item)).filter(Boolean));
+    const fields = items.flatMap((item, index) => {
+      const key = expenseDocumentKey(item);
+      return key && claimed.has(key) && !(Number(item.previouslyReimbursedEUR) > 0)
+        ? [{ field: `items.${index}.documentNumber`, reason: "duplicate_other_report" }] : [];
+    });
+    if (fields.length) {
+      throw Object.assign(new Error("An expense document was already submitted."), {
+        code: "INCOMPLETE_SUBMISSION", status: 422, fields
+      });
+    }
   }
 
   async function prepareExpensePackage(submission, attachments) {
@@ -1291,6 +1325,9 @@ export function createStaffApp({
           error.status = 422;
           error.fields = ["attachments"];
           throw error;
+        }
+        if (submission.type === "expense" && priorDelivery !== "sent") {
+          await assertExpenseDocumentsNotClaimed(submission.id, data.items);
         }
 
         newsStage(response, "database");

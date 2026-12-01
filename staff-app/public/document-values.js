@@ -87,6 +87,30 @@ export function isValidIban(value) {
   return /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(normalizeIban(value));
 }
 
+// ISO 13616 mod-97 check. Format validation stays separate so drafts saved
+// before the checksum rule existed can still be opened and corrected.
+export function isIbanChecksumValid(value) {
+  const iban = normalizeIban(value);
+  if (!isValidIban(iban)) return false;
+  let remainder = 0;
+  for (const character of iban.slice(4) + iban.slice(0, 4)) {
+    const digits = /[A-Z]/.test(character) ? String(character.charCodeAt(0) - 55) : character;
+    for (const digit of digits) remainder = (remainder * 10 + Number(digit)) % 97;
+  }
+  return remainder === 1;
+}
+
+// Identifies one supporting document across expense rows and reports:
+// the same document number with the same gross amount is the same receipt.
+export function expenseDocumentKey(item = {}) {
+  const number = String(item.sourceDocumentNumber || item.documentNumber || item.sourceDocument || "")
+    .normalize("NFC").toUpperCase().replace(/[\s\-_/.]+/g, "");
+  if (!number) return "";
+  const gross = [item.totalEUR, item.originalTotal, item.amount, item.requestedEUR]
+    .map(Number).find((value) => Number.isFinite(value) && value > 0) || 0;
+  return `${number}|${Math.round(gross * 100)}`;
+}
+
 export function normalizeExpense(data = {}, meta = {}) {
   const required = !meta.preview;
   const recipient = data.recipient && typeof data.recipient === "object" ? data.recipient : {};
