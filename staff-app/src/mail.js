@@ -113,8 +113,10 @@ export function createMailService(config, overrides = {}) {
       if (invoice) assertInvoiceAttachments(pdf, docx);
       const stem = financialFileStem(number);
       const attachments = [];
-      if (pdf && (invoice || !docx)) attachments.push({ filename: `${stem}.pdf`, content: pdf, contentType: 'application/pdf' });
+      const pdfAttachment = pdf && { filename: `${stem}.pdf`, content: pdf, contentType: 'application/pdf' };
+      if (invoice && pdfAttachment) attachments.push(pdfAttachment);
       if (docx) attachments.push({ filename: invoice ? `${stem}.docx` : filename, content: docx, contentType: DOCX_MIME });
+      if (!invoice && pdfAttachment) attachments.push(pdfAttachment);
       return transport.sendMail({
         from: config.mailFrom, to: recipient,
         cc: invoiceCopy || recipient.toLowerCase() === config.financeNotificationEmail?.toLowerCase() ? undefined : config.financeNotificationEmail,

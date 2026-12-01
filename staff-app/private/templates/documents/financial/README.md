@@ -1,20 +1,19 @@
 # Financial templates
 
-`invoice.docx` is the editable invoice template, adapted from the retained Word
-design. Both invoice formats use the labels and formatted data in
-`staff-app/src/invoice-layout.js`, including project and payment references,
-party details, totals and payment conditions. The invoice PDF renderer follows
-the Word tables, palette and A4 layout using PDFKit and bundled DejaVu Sans.
-Production runs on Vercel and generates both formats in memory.
+New invoices and quotations share the measured A4 layout in
+`staff-app/src/financial-layout.js`. It uses the palette, original logo, table
+structure and appendix style from the Word references. Both the PDFKit file and
+the editable Word file are rendered in memory from the same measured rows and
+text, with the same optional page break and bundled DejaVu Sans typography.
+The generator checks the page tree and A4 sizes in the exported PDF before issue.
 
-The invoice template and `logo.png` contain the same official logo bytes.
-`quotation.docx` keeps its existing layout, and `quotation-reference.docx`
-is the retained quotation source. The fonts are covered by `FONT-LICENSE.txt`.
+The historical `invoice.docx` and `quotation.docx` templates support re-export
+of older records without a presentation format. `quotation-reference.docx` is
+the older design source. The fonts are covered by `FONT-LICENSE.txt`.
 
-Newly finalized invoices store both exact files in PostgreSQL. Downloads and
-outgoing mail reuse stored files where available. Historical financial invoices
-can be exported in a missing format from their saved data. The original stored
-files are retained. Legacy submission exports also use the invoice layout.
+Newly finalized invoices and quotations store both exported files in PostgreSQL.
+Downloads and outgoing mail reuse stored files where available. Legacy
+submission exports continue to use the historical invoice layout.
 
 Generate synthetic samples locally without a database or email transport.
 
@@ -22,5 +21,6 @@ Generate synthetic samples locally without a database or email transport.
 node staff-app/scripts/preview-financial-docx.mjs
 ```
 
-The script writes basic and multipage invoice pairs and Word quotations under
-the ignored `staff-app/private/generated/financial-docx` directory.
+The script writes representative one-page and appendix pairs under the ignored
+`staff-app/private/generated/financial-docx` directory. Pass a directory as the
+first argument to store specimens elsewhere.

@@ -6,7 +6,7 @@ import { generateFinancialDocx } from '../src/financial-docx.js';
 import { validateFinancialData } from '../src/financial-validation.js';
 import { organization } from '../src/organization.js';
 
-test('Word templates retain editable tables, image bytes, geometry, fonts and separate dates', async () => {
+test('historical Word exports retain template tables, image bytes, geometry, fonts and separate dates', async () => {
   for (const kind of ['invoice','quotation']) {
     const issuer = { ...organization, name:'Testmüüja ÕÜ', iban:'TEST-IBAN', vatRegistered:true, vatRate:24, vatNumber:'EE123456789' };
     const data = validateFinancialData({ date:'2026-10-22',dueDate:'2026-11-05',supplyDate:'2026-10-20',execution:'20.10.2026',
@@ -14,6 +14,7 @@ test('Word templates retain editable tables, image bytes, geometry, fonts and se
       items:Array.from({length:7},(_,i)=>({description:`Teenuse rida ${i+1}`,quantity:'2',unit:'tund',unitPrice:'1,25'})),
       terms:{payment:'14 päeva',costs:'Kõik kulud hinnas',changes:'E-posti teel'},
     },issuer,true);
+    delete data.format;
     const template = new PizZip(await readFile(new URL(`../private/templates/documents/financial/${kind}.docx`,import.meta.url)));
     const generated = new PizZip(await generateFinancialDocx({kind,number:'TEST-001',issuer,data}));
     for (const name of ['word/styles.xml','word/theme/theme1.xml','word/media/image1.png','word/_rels/document.xml.rels'])
@@ -36,7 +37,7 @@ test('Word templates retain editable tables, image bytes, geometry, fonts and se
   }
 });
 
-test('reference fields stay in the information table and invoice instructions adapt', async () => {
+test('historical reference fields stay in the information table and invoice instructions adapt', async () => {
   const issuer = { ...organization, phone: '', mobile: null, website: undefined, vatRegistered: false, vatRate: 0 };
   for (const kind of ['invoice', 'quotation']) {
     for (const referenceNumber of ['', '1234561']) {
@@ -44,6 +45,7 @@ test('reference fields stay in the information table and invoice instructions ad
         customer: 'Testklient', address: 'Testi 1', reference: 'Leping & kokkulepe', referenceNumber,
         explanation: 'Lisainfo', items: [{ description: 'Teenus', quantity: 1, unit: 'tk', unitPrice: 10 }],
       }, issuer, true);
+      delete data.format;
       const docx = new PizZip(await generateFinancialDocx({ kind, number: 'TEST-042', issuer, data }));
       const xml = docx.file('word/document.xml').asText();
       const tables = xml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/g);

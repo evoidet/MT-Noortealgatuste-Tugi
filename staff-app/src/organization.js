@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 // Shared supplier identity. VAT is intentionally explicit, never inferred from an address.
 export const organization = Object.freeze({
   name: "MTÜ Noortealgatuste Tugi",
@@ -11,12 +13,25 @@ export const organization = Object.freeze({
   iban: "EE077700771011606476",
   bic: "LHVBEE22",
 });
-export function financialIssuer() {
-  const status = process.env.FINANCE_VAT_REGISTERED;
+const issuerDetails = z.strictObject({
+  name: z.string().trim().min(1).max(150),
+  registrationCode: z.string().trim().regex(/^\d{8}$/),
+  address: z.string().trim().min(1).max(300),
+  email: z.email().max(254),
+  phone: z.string().trim().max(80),
+  mobile: z.string().trim().max(80),
+  website: z.string().trim().max(150),
+  bank: z.string().trim().min(1).max(100),
+  iban: z.string().trim().regex(/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/),
+  bic: z.string().trim().regex(/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/),
+}).partial();
+
+export function financialIssuer(env = process.env) {
+  const status = env.FINANCE_VAT_REGISTERED;
   if (!["true", "false"].includes(status)) return null;
   const vatRegistered = status === "true";
-  const vatNumber = String(process.env.FINANCE_VAT_NUMBER || "").trim();
-  const rate = Number(process.env.FINANCE_VAT_RATE);
+  const vatNumber = String(env.FINANCE_VAT_NUMBER || "").trim();
+  const rate = Number(env.FINANCE_VAT_RATE);
   if (
     vatRegistered &&
     (!/^EE\d{9}$/.test(vatNumber) ||
@@ -25,8 +40,16 @@ export function financialIssuer() {
       rate > 100)
   )
     return null;
+  let details = {};
+  try {
+    if (env.FINANCE_ISSUER_DETAILS)
+      details = issuerDetails.parse(JSON.parse(env.FINANCE_ISSUER_DETAILS));
+  } catch {
+    return null;
+  }
   return {
     ...organization,
+    ...details,
     vatRegistered,
     vatNumber: vatRegistered ? vatNumber : "",
     vatRate: vatRegistered ? rate : 0,

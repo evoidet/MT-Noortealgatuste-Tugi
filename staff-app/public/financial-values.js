@@ -7,6 +7,51 @@ export const termLabels = Object.freeze({
   changes: "Muudatused",
   annexes: "Lisad",
 });
+export const optionalFieldLabels = Object.freeze({
+  registrationCode: "Registrikood",
+  contact: "Kontaktisik",
+  email: "E-post",
+  phone: "Telefon",
+  execution: "Täitmise aeg",
+  supplyDate: "Kauba / teenuse kuupäev",
+  project: "Projekti / lepingu viide",
+  reference: "Viide",
+  explanation: "Selgitus",
+  serviceName: "Teenuse või projekti nimi",
+});
+export const detailLabels = Object.freeze({
+  invoice: Object.freeze({
+    description: "Teenuse täpsem kirjeldus",
+    project: "Projekti teave",
+    contract: "Lepingu viited",
+    deliverables: "Üleantavad tulemused",
+    completion: "Tööde valmimine",
+    conditions: "Lisatingimused",
+    notes: "Selgitavad märkused",
+  }),
+  quotation: Object.freeze({
+    description: "Projekti kirjeldus",
+    objectives: "Eesmärgid",
+    audience: "Sihtrühm",
+    outcomes: "Oodatavad tulemused",
+    preparation: "Ettevalmistus",
+    activities: "Tegevused",
+    methodology: "Metoodika",
+    timeline: "Ajakava",
+    deliverables: "Üleantavad tulemused",
+    experts: "Meeskond ja eksperdid",
+    payment: "Täiendavad maksetingimused",
+    requirements: "Projekti erinõuded",
+    contractual: "Täiendav lepinguteave",
+  }),
+});
+export const expertFieldLabels = Object.freeze({
+  name: "Nimi",
+  role: "Roll",
+  organization: "Organisatsioon",
+  responsibilities: "Vastutus",
+  status: "Osalemise staatus",
+});
 export function decimalUnits(value, precision = 2) {
   const text = String(value ?? "")
     .trim()
@@ -43,7 +88,7 @@ export function totals(items, vatRate = 0, { allowIncomplete = false } = {}) {
   return { lines, subtotal, vat, total: subtotal + vat };
 }
 export const money = (cents) =>
-  new Intl.NumberFormat("et-EE", { style: "currency", currency: "EUR" }).format(
+  new Intl.NumberFormat("et-EE", { style: "currency", currency: "EUR", useGrouping: "always" }).format(
     cents / 100,
   );
 export const dateText = (value) =>

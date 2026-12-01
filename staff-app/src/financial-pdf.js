@@ -2,6 +2,8 @@ import PDFDocument from "pdfkit";
 import { fileURLToPath } from "node:url";
 import { money, dateText, sellerContactLines, sellerVatDescription, termLabels } from "../public/financial-values.js";
 import { generateInvoicePdf } from './invoice-pdf.js';
+import { financialPage, layoutFinancialDocument } from './financial-layout.js';
+import { renderFinancialDocx } from './financial-docx.js';
 
 const assets = fileURLToPath(
   new URL("../private/templates/documents/financial/", import.meta.url),
@@ -16,8 +18,117 @@ export const templates = Object.freeze({
     total: "PAKKUMISE KOGUMAKSUMUS",
   },
 });
-export function generateFinancialPdf(record) {
+export async function generateFinancialPdf(record) {
+  if (record.data.format) return (await generateFinancialArtifacts(record)).pdf;
   if (record.kind === 'invoice') return generateInvoicePdf(record);
+  return generateLegacyQuotationPdf(record);
+}
+
+export class FinancialPaginationError extends Error {
+  status = 422;
+  code = 'FINANCIAL_PAGINATION';
+  constructor(pageCount, expectedPageCount, appendix = false) {
+    super(appendix
+      ? 'Lisa ei mahu ühele A4 lehele. Lühendage lisa teksti või eemaldage mõni jaotis.'
+      : expectedPageCount === 2
+        ? 'Arve või pakkumise põhiosa ei mahu ühele A4 lehele. Lühendage kirjeldusi või jagage teenused eraldi dokumentideks.'
+        : 'Dokument ei mahu ühele A4 lehele. Lühendage kirjeldusi, liigutage täiendav info lisale või jagage teenused eraldi dokumentideks.');
+    this.pageCount = pageCount;
+    this.expectedPageCount = expectedPageCount;
+  }
+}
+
+function pdfFont(pdf, part) {
+  return pdf.font(part.bold ? 'bold' : 'regular').fontSize(part.size).fillColor(`#${part.color}`);
+}
+
+function drawParagraph(pdf, part, x, y, width) {
+  if (part.image) {
+    pdf.image(`${assets}logo.png`, x, y + 1, part.image);
+    return;
+  }
+  pdfFont(pdf, part);
+  for (const line of part.lines) {
+    const leftover = width - pdf.widthOfString(line);
+    const indent = part.align === 'right' ? leftover : part.align === 'center' ? leftover / 2 : 0;
+    pdf.text(line, x + Math.max(0, indent), y, { lineBreak: false });
+    y += part.lineHeight;
+  }
+}
+
+function drawTable(pdf, block, y) {
+  for (const row of block.rows) {
+    let x = financialPage.left;
+    for (const cell of row.cells) {
+      pdf.rect(x, y, cell.width, row.height);
+      if (cell.stroke) pdf.lineWidth(0.5).fillAndStroke(`#${cell.fill}`, `#${cell.stroke}`);
+      else pdf.fill(`#${cell.fill}`);
+      let textY = y + (cell.align === 'top' ? row.padding : (row.height - cell.height) / 2);
+      for (const paragraph of cell.paragraphs) {
+        drawParagraph(pdf, paragraph, x + cell.padding, textY, cell.width - 2 * cell.padding);
+        textY += paragraph.height;
+      }
+      x += cell.width;
+    }
+    y += row.height;
+  }
+}
+
+function finishPdf(pdf) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    pdf.on('data', chunk => chunks.push(chunk));
+    pdf.on('error', reject);
+    pdf.on('end', () => resolve(Buffer.concat(chunks)));
+    pdf.end();
+  });
+}
+
+function validatePdfPages(bytes, expectedPageCount) {
+  // PDFKit emits a flat A4 page tree and uncompressed object dictionaries.
+  const source = bytes.toString('latin1');
+  const tree = source.match(/^(\d+) 0 obj\n<<\n\/Type \/Pages\n\/Count (\d+)\n\/Kids \[([^\]]*)\]/m);
+  const pages = [...source.matchAll(/^(\d+) 0 obj\n<<\n\/Type \/Page\n\/Parent (\d+) 0 R\n\/MediaBox \[([^\]]+)\]/gm)];
+  if (!tree || Number(tree[2]) !== pages.length || tree[3] !== pages.map(page => `${page[1]} 0 R`).join(' ') ||
+      pages.some(page => page[2] !== tree[1] || page[3] !== `0 0 ${financialPage.width} ${financialPage.height}`)) {
+    throw new Error('Financial PDF page tree or A4 geometry is invalid');
+  }
+  const pageCount = pages.length;
+  if (pageCount !== expectedPageCount) throw new FinancialPaginationError(pageCount, expectedPageCount);
+  return pageCount;
+}
+
+export async function generateFinancialArtifacts(record) {
+  const pdf = new PDFDocument({ size: 'A4', margin: 0, autoFirstPage: false, bufferPages: true });
+  pdf.registerFont('regular', `${assets}DejaVuSans.ttf`);
+  pdf.registerFont('bold', `${assets}DejaVuSans-Bold.ttf`);
+  const widthOf = (part, text) => pdf.font(part.bold ? 'bold' : 'regular').fontSize(part.size).widthOfString(text);
+  const overflowingPages = ({ pages, contentHeight }) => pages.map(blocks => blocks.reduce((sum, b) => sum + b.height, 0) > contentHeight);
+  let layout = layoutFinancialDocument(record, widthOf);
+  if (overflowingPages(layout).some(Boolean)) layout = layoutFinancialDocument(record, widthOf, true);
+  const expectedPageCount = layout.pages.length;
+  const overflow = overflowingPages(layout);
+  if (overflow.some(Boolean)) throw new FinancialPaginationError(null, expectedPageCount, !overflow[0]);
+
+  for (const blocks of layout.pages) {
+    pdf.addPage();
+    const { width, height } = pdf.page;
+    let y = financialPage.top;
+    for (const block of blocks) {
+      if ('rows' in block) drawTable(pdf, block, y);
+      y += block.height;
+    }
+    y = height - financialPage.footer - layout.footerHeight;
+    for (const paragraph of layout.footer) {
+      drawParagraph(pdf, paragraph, financialPage.left, y, width - 2 * financialPage.left);
+      y += paragraph.height;
+    }
+  }
+  const [pdfBytes, docx] = await Promise.all([finishPdf(pdf), renderFinancialDocx(record, layout)]);
+  return { pdf: pdfBytes, docx, pageCount: validatePdfPages(pdfBytes, expectedPageCount) };
+}
+
+function generateLegacyQuotationPdf(record) {
   return new Promise((resolve, reject) => {
     const d = new PDFDocument({
       size: "A4",

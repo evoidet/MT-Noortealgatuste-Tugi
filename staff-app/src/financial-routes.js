@@ -9,11 +9,19 @@ import { generateFinancialDocx, financialFilename, financialFileStem, DOCX_MIME 
 import { money } from '../public/financial-values.js';
 import { z } from "zod";
 import { completeDraftIssuer, financialIssuer } from "./organization.js";
+import { financialSettings, financialSettingsInput } from "./financial-settings.js";
+import { invoicePaymentReference } from "./financial-numbering.js";
+import { FinancialPaginationError, generateFinancialArtifacts, generateFinancialPdf } from "./financial-pdf.js";
 import {
+  financialKind,
   validateFinancialData,
   deliverySchema,
 } from "./financial-validation.js";
 const uuid = z.string().uuid();
+const draftVersion = z.number().int().positive();
+const missingIssuer = () => Object.assign(new Error("Käibemaksu staatus vajab administraatori kinnitust."), { status: 503 });
+const changedDocument = () => Object.assign(new Error("Dokument on muutunud. Laadige see uuesti."), { status: 409 });
+
 export function financialRoutes({
   database,
   auth,
@@ -49,6 +57,8 @@ export function financialRoutes({
         return res
           .status(422)
           .json({ error: "Kontrollige sisestatud andmeid." });
+      if (error instanceof FinancialPaginationError)
+        return res.status(422).json({ error: error.message, pageCount: error.pageCount, expectedPages: error.expectedPageCount });
       if ([409, 422, 503].includes(error.status))
         return res.status(error.status).json({ error: error.message });
       next(error);
@@ -60,12 +70,40 @@ export function financialRoutes({
       throw Object.assign(new Error("Dokumenti ei leitud."), { status: 422 });
     return doc.status === 'DRAFT' ? { ...doc, issuer: completeDraftIssuer(doc.issuer, issuer()) } : doc;
   }
-  async function generate(doc, format) {
-    const correction_number = doc.correction_of ? (await get(doc.correction_of)).number : undefined;
-    const record = { ...doc, correction_number };
+  async function settings() {
+    return financialSettings(await database.getFinancialSettings());
+  }
+  async function correctionNumber(doc) {
+    return doc.correction_of ? (await get(doc.correction_of)).number : undefined;
+  }
+  function displayRecord(doc, correction_number, referencePolicy, preview = false) {
+    const number = doc.number || `NT-${doc.kind === "invoice" ? "AR" : "HP"}-${doc.data.date.slice(0, 4)}-000000`;
+    const data = { ...doc.data };
+    if (doc.kind === "invoice" && !data.referenceNumber) {
+      data.referenceNumber = invoicePaymentReference({
+        number, date: data.date, projectNumber: data.projectNumber, policy: referencePolicy,
+      });
+    }
+    return { ...doc, number, data, correction_number, preview };
+  }
+  function verifiedTotals(doc) {
+    const { totals } = validateFinancialData(doc.data, doc.issuer, true);
+    if (!isDeepStrictEqual(totals, doc.data.totals))
+      throw Object.assign(new Error("Dokumendi summad ei vasta salvestatud ridadele."), { status: 422 });
+  }
+  async function render(record) {
+    try {
+      return await generateFinancialArtifacts(record);
+    } catch (error) {
+      if (error instanceof FinancialPaginationError) throw error;
+      logger.error("financial_document_generation_failed", safeOperationalError(error, "DOCUMENT_GENERATION_FAILED"));
+      throw Object.assign(new Error("Dokumendi failide loomine ebaõnnestus."), { status: 503 });
+    }
+  }
+  async function generateHistorical(doc, format) {
+    const record = { ...doc, correction_number: await correctionNumber(doc) };
     try {
       if (format === 'docx') return await generateFinancialDocx(record);
-      const { generateFinancialPdf } = await import('./financial-pdf.js');
       return await generateFinancialPdf(record);
     } catch (error) {
       logger.error('financial_document_generation_failed', safeOperationalError(error, 'DOCUMENT_GENERATION_FAILED'));
@@ -73,18 +111,30 @@ export function financialRoutes({
     }
   }
   async function artifact(doc, stored, format) {
-    return Buffer.from(stored?.[format] || await generate(doc, format));
+    return Buffer.from(stored?.[format] || await generateHistorical(doc, format));
   }
   async function invoiceFormats(doc, stored) {
-    const { totals } = validateFinancialData(doc.data, doc.issuer, true);
-    if (!isDeepStrictEqual(totals, doc.data.totals))
-      throw Object.assign(new Error('Arve summad ei vasta salvestatud arveridadele.'), { status: 422 });
+    verifiedTotals(doc);
     const [pdf, docx] = await Promise.all([artifact(doc, stored, 'pdf'), artifact(doc, stored, 'docx')]);
     assertInvoiceAttachments(pdf, docx);
     return { pdf, docx };
   }
   async function storedArtifacts(doc) {
     return doc.status === 'DRAFT' ? null : database.getFinancialDocument(doc.id, true);
+  }
+  async function exported(doc, format) {
+    if (doc.status !== "DRAFT") {
+      validateFinancialData(doc.data, doc.issuer, true);
+      const stored = await storedArtifacts(doc);
+      if (format === "pdf" && !stored.pdf && doc.kind === "quotation")
+        throw Object.assign(new Error("Dokument on Wordi vormingus. Laadige alla Wordi fail."), { status: 409 });
+      return { record: doc, stored, buffer: await artifact(doc, stored, format) };
+    }
+    verifiedTotals(doc);
+    const { referencePolicy } = await settings();
+    const record = displayRecord(doc, await correctionNumber(doc), referencePolicy, !doc.number);
+    const stored = await render(record);
+    return { record, stored, buffer: stored[format] };
   }
   const acceptedBy = (result, recipient) => (result.accepted || []).some(v => String(v).toLowerCase() === recipient.toLowerCase());
   function logFailure(event, error) {
@@ -98,14 +148,45 @@ export function financialRoutes({
   }
   router.get(
     "/settings",
-    route(async (_req, res) =>
+    route(async (req, res) =>
       res.json({
+        ...await settings(),
         issuer: issuer(),
         financeEmail,
         invoiceCopyEmail: INVOICE_COPY_EMAIL,
+        canManageSettings: req.user.role === "admin",
       }),
     ),
   );
+  router.put("/settings", route(async (req, res) => {
+    if (req.user.role !== "admin") return res.status(403).json({ error: "FORBIDDEN" });
+    const { version, ...config } = financialSettingsInput.parse(req.body);
+    const saved = await database.updateFinancialSettings({ version, config, actor: req.user.id });
+    res.json(financialSettings(saved));
+  }));
+  router.post("/preview", route(async (req, res) => {
+    const kind = financialKind.parse(req.body.kind);
+    const doc = req.body.id ? await get(req.body.id) : null;
+    if (doc && (doc.status !== "DRAFT" || doc.kind !== kind || doc.version !== draftVersion.parse(req.body.version)))
+      throw changedDocument();
+    const org = doc ? doc.issuer : issuer();
+    if (!org) throw missingIssuer();
+    const data = validateFinancialData({
+      ...req.body.data, referenceNumber: doc?.number ? doc.data.referenceNumber : "",
+    }, org, true);
+    const correctionOf = doc ? doc.correction_of : (req.body.correctionOf ? uuid.parse(req.body.correctionOf) : null);
+    const correction = correctionOf ? await get(correctionOf) : null;
+    if (correction && (correction.kind !== kind || correction.status === "DRAFT")) throw changedDocument();
+    const { referencePolicy } = await settings();
+    const record = displayRecord({ ...doc, kind, issuer: org, data, status: "DRAFT" }, correction?.number, referencePolicy, true);
+    try {
+      const { pdf, pageCount } = await render(record);
+      res.json({ pageCount, expectedPages: pageCount, pdfBase64: pdf.toString("base64") });
+    } catch (error) {
+      if (!(error instanceof FinancialPaginationError)) throw error;
+      res.json({ pageCount: error.pageCount, expectedPages: error.expectedPageCount, warning: error.message });
+    }
+  }));
   router.get(
     "/",
     route(async (req, res) =>
@@ -122,18 +203,13 @@ export function financialRoutes({
   router.post(
     "/",
     route(async (req, res) => {
-      const kind = z.enum(["invoice", "quotation"]).parse(req.body.kind);
+      const kind = financialKind.parse(req.body.kind);
       const org = issuer();
-      if (!org)
-        return res
-          .status(503)
-          .json({
-            error: "Käibemaksu staatus vajab administraatori kinnitust.",
-          });
+      if (!org) throw missingIssuer();
       const document = await database.createFinancialDocument({
         id: uuid.parse(req.body.id),
         kind,
-        data: validateFinancialData(req.body.data, org),
+        data: validateFinancialData({ ...req.body.data, referenceNumber: "" }, org),
         issuer: org,
         actor: req.user.id,
         correctionOf: req.body.correctionOf
@@ -158,8 +234,10 @@ export function financialRoutes({
       const doc = await get(req.params.id);
       const document = await database.updateFinancialDocument({
         id: doc.id,
-        version: z.number().int().positive().parse(req.body.version),
-        data: validateFinancialData(req.body.data, doc.issuer),
+        version: draftVersion.parse(req.body.version),
+        data: validateFinancialData({
+          ...req.body.data, referenceNumber: doc.number ? doc.data.referenceNumber : "",
+        }, doc.issuer),
         issuer: doc.issuer,
         actor: req.user.id,
       });
@@ -170,75 +248,79 @@ export function financialRoutes({
     "/:id/pdf",
     route(async (req, res) => {
       const doc = await get(req.params.id);
-      validateFinancialData(doc.data, doc.issuer, true);
-      const stored = await storedArtifacts(doc);
-      if (stored && !stored.pdf && doc.kind === 'quotation')
-        return res.status(409).json({ error: 'Dokument on Wordi vormingus. Laadige alla Wordi fail.' });
-      const buffer = await artifact(doc, stored, 'pdf');
+      const { record, stored, buffer } = await exported(doc, "pdf");
       res
         .set({
           "Content-Type": "application/pdf",
-          "Content-Disposition": `${req.query.download === "1" ? "attachment" : "inline"}; filename="${financialFileStem(doc.number)}.pdf"`,
+          "Content-Disposition": `${req.query.download === "1" ? "attachment" : "inline"}; filename="${financialFileStem(doc.number || "Mustand")}.pdf"`,
         })
         .send(buffer);
-      if (doc.kind === 'invoice' && req.method === 'GET' && req.query.download === '1')
-        background(copyDownload(doc, { ...stored, pdf: buffer }, req.user.id));
+      if (doc.kind === "invoice" && doc.number && req.method === "GET" && req.query.download === "1")
+        background(copyDownload(record, { ...stored, pdf: buffer }, req.user.id));
     }),
   );
   router.get('/:id/docx', route(async (req,res) => {
     const doc = await get(req.params.id);
-    validateFinancialData(doc.data, doc.issuer, true);
-    const stored = await storedArtifacts(doc);
-    const buffer = await artifact(doc, stored, 'docx');
+    const { record, stored, buffer } = await exported(doc, "docx");
     res.set({ 'Content-Type': DOCX_MIME,
-      'Content-Disposition': `attachment; filename="${financialFilename(doc)}"` }).send(buffer);
-    if (doc.kind === 'invoice' && req.method === 'GET')
-      background(copyDownload(doc, { ...stored, docx: buffer }, req.user.id));
+      'Content-Disposition': `attachment; filename="${financialFilename({ ...doc, number: doc.number || "Mustand" })}"` }).send(buffer);
+    if (doc.kind === "invoice" && doc.number && req.method === "GET")
+      background(copyDownload(record, { ...stored, docx: buffer }, req.user.id));
   }));
   router.post(
     "/:id/finalize",
     route(async (req, res) => {
       const doc = await get(req.params.id);
-      if (doc.status !== "DRAFT")
-        return res.status(409).json({ error: "Dokument on juba kinnitatud." });
-      if (doc.kind === 'quotation') validateFinancialData(doc.data, doc.issuer, true);
-      if (req.body.version !== doc.version)
-        return res.status(409).json({ error: "Dokument on muutunud." });
-      const { docx, pdf } = doc.kind === 'invoice'
-        ? await invoiceFormats(doc, null)
-        : { docx: await generate(doc, 'docx'), pdf: null };
-      const recipient = doc.kind === 'invoice' ? INVOICE_COPY_EMAIL : financeEmail;
-      const title = doc.kind === 'invoice' ? 'arve' : 'hinnapakkumine';
-      const confirmation = {
-        deliveryId: randomUUID(), recipient,
-        ...(pdf ? { snapshotKey: snapshotKey(doc) } : {}),
-        subject: `Kinnitatud ${title} – ${doc.number}`,
-        message: [`Kinnitatud ${title}: ${doc.number}`, `Tellija: ${doc.data.customer}`,
-          `Kogusumma: ${money(doc.data.totals.total)}`,
-          `Kinnitamise aeg: ${new Date().toLocaleString('et-EE', { timeZone: 'Europe/Tallinn' })}`,
-          `Kinnitaja: ${req.user.name}`, '', pdf ? 'Kinnitatud arve PDF- ja Wordi failid on manuses.' : 'Kinnitatud dokument on lisatud Wordi failina (DOCX).'].join('\n'),
-      };
+      const version = draftVersion.parse(req.body.version);
+      if (doc.status !== "DRAFT") {
+        if (doc.finalized_from_version !== version) throw changedDocument();
+        return res.json({ document: doc, confirmationDelivery: doc.confirmation_delivery_status });
+      }
+      if (version !== doc.version) throw changedDocument();
+      verifiedTotals(doc);
+      const correction = await correctionNumber(doc);
+      const { referencePolicy } = await settings();
+      // Check the layout before entering the transaction or allocating a number.
+      const checked = await render(displayRecord(doc, correction, referencePolicy));
+      const invoice = doc.kind === "invoice";
+      const recipient = invoice ? INVOICE_COPY_EMAIL : financeEmail;
+      const title = invoice ? "arve" : "hinnapakkumine";
+      const issuance = { delivery: null };
       let document = await database.finalizeFinancialDocument({
           id: doc.id,
-          version: doc.version,
+          version,
           issuer: doc.issuer,
-          docx,
-          pdf,
           actor: req.user.id,
-          confirmation,
+          prepare: async (numbered) => {
+            const record = displayRecord(numbered, correction, referencePolicy);
+            const { docx, pdf } = doc.number ? checked : await render(record);
+            if (invoice) assertInvoiceAttachments(pdf, docx);
+            const confirmation = {
+              deliveryId: randomUUID(), recipient,
+              ...(invoice ? { snapshotKey: snapshotKey(record) } : {}),
+              subject: `Kinnitatud ${title} – ${record.number}`,
+              message: [`Kinnitatud ${title}: ${record.number}`, `Tellija: ${record.data.customer}`,
+                `Kogusumma: ${money(record.data.totals.total)}`,
+                `Kinnitamise aeg: ${new Date().toLocaleString("et-EE", { timeZone: "Europe/Tallinn" })}`,
+                `Kinnitaja: ${req.user.name}`, "", "Kinnitatud dokumendi PDF- ja Wordi failid on manuses."].join("\n"),
+            };
+            issuance.delivery = { ...confirmation, number: record.number, pdf, docx, filename: financialFilename(record), invoiceCopy: invoice };
+            return { docx, pdf, data: record.data, confirmation };
+          },
       });
       const claimed = document.confirmationClaimed;
       delete document.confirmationClaimed;
       if (!claimed) return res.json({ document, confirmationDelivery: document.confirmation_delivery_status });
+      const { delivery } = issuance;
       let accepted = false;
       try {
-        const result = await mailService.sendFinancialDocument({ ...confirmation, number: doc.number, pdf, docx, filename: financialFilename(doc), invoiceCopy: doc.kind === 'invoice' });
+        const result = await mailService.sendFinancialDocument(delivery);
         accepted = acceptedBy(result, recipient);
         if (!accepted) logFailure('financial_confirmation_email_unaccepted', null);
       } catch (error) { logFailure('financial_confirmation_email_failed', error); }
       let warning = accepted ? '' : 'Dokument on kinnitatud, kuid e-kirja saatmine ebaõnnestus või vajab kontrolli. Ärge saatke uuesti enne postkasti kontrollimist.';
       try {
-        document = await database.finishFinancialConfirmation({ id: doc.id, deliveryId: confirmation.deliveryId, actor: req.user.id, accepted });
+        document = await database.finishFinancialConfirmation({ id: doc.id, deliveryId: delivery.deliveryId, actor: req.user.id, accepted });
       } catch (error) {
         logFailure('financial_confirmation_status_failed', error);
         warning = 'Dokument on kinnitatud, kuid e-kirja saatmise staatuse salvestamine vajab administraatori kontrolli. Ärge saatke uuesti.';

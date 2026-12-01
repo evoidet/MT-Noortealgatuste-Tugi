@@ -1,104 +1,31 @@
-# Financial Word workflow and validation
+# Invoice and quotation generation
 
-New financial invoices and quotations use private `invoice.docx` and
-`quotation.docx` templates. These are patched copies of the supplied Word exports,
-not reconstructed layouts. Only `word/document.xml` and `word/footer1.xml` differ
-from the sources; styles, theme, logo and relationships remain byte-for-byte intact.
+## Creating documents
 
-Source SHA-256:
+Start from **Arved** or **Hinnapakkumised** in the staff portal. **Lihtne** is the initial organization default for both document types. **Põhjalik** keeps the complete financial document on page one and lets you add optional sections. Add detail through **Lisa täiendav info** for invoices or **Lisa tegevusplaan ja täiendav info** for quotations. Select **Paiguta täiendav info eraldi lehele** to put populated sections on page two. Without that selection, details must fit on page one. The editor retains detailed text when changing formats, and empty sections are omitted from exports.
 
-- Invoice: `12c8454e5769c1aef767e433f05a9b263402223444b204cf7e2b471d87b41ac9`
-- Quotation: `662b5a31b342956fc9481997f913829948eae0ae3f47207a8589e6844a59b949`
+**Eelvaade** shows the generated PDF and its page count before issuing. The generator checks A4 page size and allows one page for the base document plus one page for a populated, explicitly selected appendix. If a page exceeds the limit, shorten its contents, move optional detail to an appendix, or split a large set of services into separate documents. Both PDF and editable Word exports use the same data and layout. Issued artifacts are saved for subsequent downloads and delivery.
 
-Regenerate templates with `scripts/prepare-financial-docx.py INVOICE_SOURCE
-QUOTATION_SOURCE` (Python with lxml). Runtime generation in
-`src/financial-docx.js` uses the existing docxtemplater and PizZip dependencies.
-Vercel's existing private-template include glob includes both files.
+## Document settings
 
-The six tables, Aptos fonts, colors, margins, logo and footer geometry are retained.
-Editable item rows repeat, with at least three rows preserving the minimum layout.
-Sample filling-help prose is removed. Values retain their source run formatting.
-Quotation conditions retain the original heading and ordering. Amounts and terms
-come from the saved record; EUR 1,500 is only a synthetic preview example, never a
-global default. Empty optional fields use an em dash. Service dates remain separate
-from issue dates. VAT footer statements follow the stored issuer snapshot.
+Financial users with the administrator role can open **Dokumentide seaded** from either document list. Set the organization defaults for each document type, then use **Lisa kategooria** to add a category and optionally customize its invoice or quotation defaults. Each profile controls the initial format, service description, visible optional fields, applicable detail sections and default conditions. The editor supports per-document overrides. Category settings populate new documents and can be changed without a release. Save changes with **Salvesta seaded**. If another administrator saves first, reload the settings before making further changes.
 
-## Confirmation, permissions and compatibility
+The deployment continues to configure the VAT status through `FINANCE_VAT_REGISTERED` and, for registered issuers, `FINANCE_VAT_NUMBER` and `FINANCE_VAT_RATE`. The optional `FINANCE_ISSUER_DETAILS` setting is a JSON object with fields drawn from `name`, `registrationCode`, `address`, `email`, `phone`, `mobile`, `website`, `bank`, `iban` and `bic`. Supply only the fields that should override the repository defaults. Issued documents retain their issuer snapshots. The repository uses the fuller address `Ida-Viru maakond, Kohtla-Järve linn, Ahtme linnaosa, Maleva tn 35-32, 31025`. The Word reference gives `Maleva tn 35-32, 31025 Kohtla-Järve, Eesti`.
 
-Migration `012_financial_docx.sql` must run through the existing deployment workflow
-before the new code is used. It adds DOCX and confirmation metadata, broadens the
-artifact constraint and adds a unique confirmation-delivery index. No issued
-financial data or PDF bytes are rewritten. It has only been applied in test databases.
+## Numbering and payment references
 
-Finalization stores DOCX bytes, confirmer identity/time and the email claim in one
-transaction. Existing SMTP sends that DOCX to `egor.stepanov@noortetugi.ee` with an
-Estonian subject and document/customer/total/confirmer details. Confirmation stays
-valid if email delivery fails. `confirmation_delivery_status` tracks SENDING, SENT
-or UNCERTAIN independently from the document status, with financial history and
-delivery records. SENT means SMTP acceptance, not verified inbox receipt.
+New drafts get their existing-style `NT-AR-YYYY-000001` or `NT-HP-YYYY-000001` number only when issued. Each document type continues to use its original PostgreSQL sequence. Existing numbered drafts retain the number already reserved for them. The issuance transaction locks the draft and stores its number, final data, both artifacts and the confirmation-email claim together. Retrying the same draft version returns the issued document. Only the original claim can trigger confirmation email.
 
-Repeated clicks cannot re-confirm or re-send. An ambiguous SMTP response or process
-crash requires administrative review; no automatic retry is offered. Do not reset
-a delivery claim without checking provider/mailbox evidence first. Explicit customer
-emails remain available with DOCX attachments; manually resending to Egor after
-automatic confirmation is blocked. Legacy manual email behavior is preserved.
+For invoices, enter the two-digit project number in **Projekti number viitenumbri jaoks (2 numbrit)** when a numbered project applies. The generator combines the issue year, project number, invoice sequence and Estonian 7-3-1 check digit. Project `04`, year `2026` and invoice sequence `006` produce `2026040068`. [Eesti Pangaliit reference-number standard](https://pangaliit.ee/arveldused/viitenumber)
 
-Authorization reuses persisted `financial_access` grants tied to verified Google
-account IDs, including Egor and Mihhail Komarov. Display names are not authorization
-keys and the admin role alone does not grant financial access. Roles and accounts
-are unchanged.
+The settings under **Projektita arve viitenumber** control what happens when the project number is empty. The default combines the issue year and invoice sequence. An administrator can instead omit the reference or explicitly configure a two-digit code for projectless invoices. Project sequences use a minimum of three digits and projectless sequences a minimum of six. As sequences grow, the generator pads project sequences to odd widths and projectless sequences to even widths so their reference ranges stay distinct within the bank's length limit.
 
-Confirmed Word downloads use stored bytes. Older PDFs stay downloadable. An older
-record can be exported to Word from its saved snapshot without replacing its PDF.
-The UI uses “Laadi alla Wordi fail” and shows confirmation delivery separately.
+An existing numbered draft with a manual reference retains that value. Issued documents keep their stored references and artifacts. Before issuance, the generator checks new automatic references against existing values in both invoice stores. If a new draft encounters a conflict, issuing it again uses the next sequence number. If an existing numbered draft encounters a conflict, check its project number or the setting for projectless invoices. The legacy dataset could not be audited in this workspace, so pre-existing collisions and checksum compatibility remain unverified.
 
-## Visual verification on 2026-10-22
+## Storage and delivery
 
-`node staff-app/scripts/preview-financial-docx.mjs` generates four synthetic files
-under ignored `private/generated/financial-docx`, with no database or email access.
-Both originals and every generated page were rendered using Microsoft Word and
-inspected as PNGs. Normal examples are one page; long names and 12 descriptive rows
-produce two pages with repeated table headings and no visible clipping.
+Apply `015_financial_document_settings.sql` through the existing migration workflow before deploying the updated generator. It makes the draft number nullable, tracks the version used for issuance, stores the link to any download reused for confirmation and creates the settings table. It leaves prior migrations and records intact. `npm run db:check` checks the migrated schema.
 
-The bundled LibreOffice renderer was attempted but LibreOffice was unavailable;
-installed Microsoft Word supplied the renders instead. Comparison used the attached
-DOCX exports because the Google Docs links were inaccessible. Package preservation
-and section geometry were checked separately.
+The financial editor continues to store documents and history in PostgreSQL and use the existing SMTP delivery workflow. The older submissions-based invoice workflow continues to use its existing dedicated Google Drive archive. The financial editor has no spreadsheet writer or project-folder integration. Its project and contract references stay with the document snapshot. Confirmation sends a document copy through the existing finance channel. It records SMTP acceptance independently of the financial document status. A `SENDING` or `UNCERTAIN` delivery needs administrative review before any resend.
 
-Intentional differences: filled fields, removal of sample help, dynamic row counts,
-changed conditions text/height and VAT-dependent footer wording. Repeating the first
-item-row style slightly changes the combined height of the three sample rows. No
-pixel-perfect claim is made for arbitrary future content.
-
-## Changed files
-
-Validation results: all 343 automated tests passed under Node 22.23.2; the browser
-test passed using bundled Playwright on Windows; `npm run typecheck` passed;
-`npm run build` passed with production migration hooks disabled for this local
-build. `git diff --check` passed. Tests cover both authorized accounts, both document
-types, unauthorized requests, concurrent confirmation, mocked SMTP failure,
-attachment content, preserved legacy bytes, editable tables and distinct dates.
-Real inbox delivery was deliberately not tested.
-
-Follow-up review: fixed blank optional service dates preventing draft saves and
-removed the automatic Egor default from the customer-send form after confirmation.
-Six focused document/workflow tests, the browser test, typecheck and build passed
-again. Additional regression coverage verifies stored DOCX customer delivery and
-SMTP acceptance followed by a delivery-status database failure without permitting
-a duplicate confirmation email. Template binaries were unchanged in this review.
-
-- `src/financial-docx.js`: template-based generation and filenames.
-- `src/financial-routes.js`: Word downloads, confirmation email and delivery feedback.
-- `src/financial-repository.js`: atomic confirmation and delivery audit records.
-- `src/mail.js`: DOCX attachments through existing SMTP.
-- `public/financial.js`: Word actions, separate dates and delivery status.
-- `src/financial-validation.js`: normalize blank optional service dates without inventing dates.
-- `migrations/012_financial_docx.sql`: additive storage and uniqueness changes.
-- `private/templates/documents/financial/{invoice,quotation}.docx`: prepared templates.
-- `private/templates/documents/financial/README.md` and this file: documentation.
-- `scripts/prepare-financial-docx.py`, `scripts/preview-financial-docx.mjs`: preparation and offline previews.
-- `test/financial-docx.test.js`, `test/financial.test.js`, `test/financial.browser.mjs`,
-  `test/schema.integration.test.js`: document, workflow, browser and migration checks.
-
-No deployment, production migration, production financial record or real test email
-was performed. Environment/secret files were not accessed.
+The existing Word templates remain available for compatible historical downloads. Old stored PDFs and DOCX files are served from storage when available. The newer documents use a shared layout based on the three supplied Word references and carry their green palette, tables and official logo into both formats.

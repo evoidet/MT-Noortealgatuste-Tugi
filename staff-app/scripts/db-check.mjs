@@ -16,7 +16,8 @@ async function main() {
     await database.assertDriveArchiveSchema();
     await database.assertReimbursementRecipientSchema();
     await database.assertInvoiceDriveArchiveSchema();
-    await database.raw.query('SELECT id, kind, number, status, data, issuer, pdf, version, correction_of FROM financial_documents LIMIT 0');
+    await database.raw.query('SELECT id, kind, number, status, data, issuer, pdf, docx, version, correction_of, finalized_from_version, adopted_download_id FROM financial_documents LIMIT 0');
+    await database.raw.query('SELECT singleton, version, config, updated_by FROM financial_settings LIMIT 0');
     await database.raw.query('SELECT user_id FROM financial_access LIMIT 0');
     await database.raw.query('SELECT document_id, actor_id, snapshot FROM financial_history LIMIT 0');
     await database.raw.query('SELECT document_id, recipient, status FROM financial_deliveries LIMIT 0');
