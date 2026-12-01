@@ -875,6 +875,11 @@ function submissionCard(record, scope = "mine", compact = false) {
           <span class="staff-status staff-status--${escapeHtml(String(item.status).toLowerCase())}">${escapeHtml(t(statusKey(item.status)))}</span>
         </span>
         <strong>${escapeHtml(submissionTitle(item))}</strong>
+        ${item.type === "expense" ? `<small>${escapeHtml([
+          item.id ? `KA-${String(item.id).slice(0, 8).toUpperCase()}` : "",
+          item.data?.person || item.reimbursementRecipientName || "",
+          Number(item.data?.amount) > 0 ? formatMoney(Number(item.data.amount)) : ""
+        ].filter(Boolean).join(" · "))}</small>` : ""}
         <small>${escapeHtml(t("staff.list.updated", { date: formatDateTime(updated) }))}</small>
       </span>
       <span class="staff-submission-arrow" aria-hidden="true">→</span>
@@ -938,11 +943,13 @@ function inlineError(key) {
   `;
 }
 
-async function renderList(scope, type = "") {
+async function renderList(scope, type = "", stage = "") {
   state.listScope = scope;
   const review = scope === "review";
   const filterTypes = availableTypes(scope);
   if (type && !filterTypes.includes(type)) type = "";
+  // Finance: approved expense reports waiting for a recorded payment.
+  const paymentStage = review && stage === "payment" && filterTypes.includes("expense");
   state.listType = type;
   setActiveNavigation(scope);
 
@@ -962,13 +969,22 @@ async function renderList(scope, type = "") {
       <div class="staff-filter-row" role="group" aria-label="${escapeHtml(t("staff.list.filterLabel"))}">
         ${["", ...filterTypes].map((value) => `
           <button
-            class="staff-filter-button${value === type ? " is-active" : ""}"
+            class="staff-filter-button${value === type && !paymentStage ? " is-active" : ""}"
             type="button"
             data-action="filter-submissions"
             data-type="${escapeHtml(value)}"
           >${escapeHtml(t(value ? typeKey(value) : "staff.list.allTypes"))}</button>
         `).join("")}
+        ${review && filterTypes.includes("expense") ? `
+          <button class="staff-filter-button${paymentStage ? " is-active" : ""}" type="button"
+            data-action="filter-submissions" data-type="expense" data-stage="payment"
+          >${escapeHtml(t("staff.list.paymentStage"))}</button>` : ""}
       </div>
+
+      <label class="staff-field staff-list-search" for="submissionSearch">
+        <span class="staff-field-label"><span>${escapeHtml(t("staff.list.search"))}</span></span>
+        <input id="submissionSearch" type="search" autocomplete="off" data-list-search>
+      </label>
 
       <div id="submissionList" class="staff-submission-list">
         <div class="staff-inline-loading" role="status">
@@ -980,7 +996,7 @@ async function renderList(scope, type = "") {
   `;
 
   try {
-    const payload = await api.listSubmissions({ scope, type });
+    const payload = await api.listSubmissions({ scope, type, stage: paymentStage ? "payment" : "" });
     const items = extractList(payload).map(normalizeSubmission).filter(Boolean);
     const target = document.getElementById("submissionList");
 
@@ -2491,6 +2507,10 @@ function detailActions(record, scope) {
         <button class="staff-button staff-button--warning" type="button" data-action="open-review" data-decision="needs_changes" data-id="${escapeHtml(record.id)}">
           <span aria-hidden="true">↩</span><span>${escapeHtml(t("staff.review.needsChanges"))}</span>
         </button>
+        ${record.type === "expense" ? `
+        <button class="staff-button staff-button--danger" type="button" data-action="open-review" data-decision="reject" data-id="${escapeHtml(record.id)}">
+          <span aria-hidden="true">✕</span><span>${escapeHtml(t("staff.review.reject"))}</span>
+        </button>` : ""}
         ${documentAction}
       </div>
     `;
@@ -2552,6 +2572,7 @@ async function renderDetail(id, scope = "mine") {
         ` : ""}
         ${reviewBanner(record)}
         ${detailActions(record, scope)}
+        ${record.type === "expense" ? expensePaymentSection(record, scope) : ""}
 
         <section class="staff-detail-section staff-detail-section--preview">
           <div class="staff-section-heading">
@@ -2579,6 +2600,100 @@ async function renderDetail(id, scope = "mine") {
       })}
       ${inlineError(friendlyErrorKey(error))}
     `;
+  }
+}
+
+// Client-side search over the loaded cards (number, project, person, title).
+function filterSubmissionCards(query) {
+  const list = document.getElementById("submissionList");
+  if (!list) return;
+  const needle = String(query || "").trim().toLocaleLowerCase("et");
+  let visible = 0;
+  for (const card of list.querySelectorAll(":scope > *:not(.staff-search-empty)")) {
+    const match = !needle || card.textContent.toLocaleLowerCase("et").includes(needle);
+    card.hidden = !match;
+    if (match) visible += 1;
+  }
+  list.querySelector(".staff-search-empty")?.remove();
+  if (needle && !visible) {
+    const empty = document.createElement("p");
+    empty.className = "staff-search-empty";
+    empty.setAttribute("role", "status");
+    empty.textContent = t("staff.list.searchEmpty");
+    list.append(empty);
+  }
+}
+
+// Approval and payment are separate facts: an approved report shows
+// "payment pending" until finance records the actual bank transfer.
+function expensePaymentSection(record, scope) {
+  if (record.status !== "APPROVED") return "";
+  const payment = record.payment;
+  if (payment) {
+    return `
+      <section class="staff-detail-section staff-payment-section" data-state="paid">
+        <h2>${escapeHtml(t("staff.payment.title"))}</h2>
+        <p>${escapeHtml(t("staff.payment.paid", { date: String(payment.paidOn).split("-").reverse().join("."), amount: formatMoney(payment.amountCents / 100) }))}</p>
+        ${payment.bankReference ? `<p><small>${escapeHtml(t("staff.payment.reference", { reference: payment.bankReference }))}</small></p>` : ""}
+      </section>`;
+  }
+  const canRecord = scope === "review" && canReview() && record.creatorId !== state.session?.user?.id;
+  if (!canRecord) {
+    return `<section class="staff-detail-section staff-payment-section"><h2>${escapeHtml(t("staff.payment.title"))}</h2>
+      <p>${escapeHtml(t("staff.payment.notPaid"))}</p></section>`;
+  }
+  if (record.paymentsEnabled === false) {
+    return `<section class="staff-detail-section staff-payment-section"><h2>${escapeHtml(t("staff.payment.title"))}</h2>
+      <p>${escapeHtml(t("staff.payment.notEnabled"))}</p></section>`;
+  }
+  const total = (record.data?.items || []).reduce((sum, item) =>
+    sum + Math.round(Number(item.requestedEUR ?? item.amount ?? 0) * 100), 0) / 100;
+  return `
+    <section class="staff-detail-section staff-payment-section">
+      <h2>${escapeHtml(t("staff.payment.title"))}</h2>
+      <p>${escapeHtml(t("staff.payment.intro"))}</p>
+      <form id="expensePaymentForm" class="staff-form-grid" data-id="${escapeHtml(record.id)}" novalidate>
+        ${field({ id: "paymentPaidOn", label: "staff.payment.paidOn", type: "date", required: true })}
+        ${field({ id: "paymentAmount", label: "staff.payment.amount", type: "number", value: total.toFixed(2), required: true, min: "0.01", step: "0.01", inputmode: "decimal" })}
+        ${field({ id: "paymentBankReference", label: "staff.payment.bankReference", required: true, maxLength: 120 })}
+        ${field({ id: "paymentNote", label: "staff.payment.note", type: "textarea", rows: 2, wide: true, maxLength: 2000 })}
+        ${checkboxField({ id: "paymentConfirm", label: "staff.payment.confirm" })}
+        <div class="staff-field--wide">
+          <button class="staff-button staff-button--primary" type="button" data-action="record-payment" data-id="${escapeHtml(record.id)}">
+            ${escapeHtml(t("staff.payment.submit"))}
+          </button>
+        </div>
+      </form>
+    </section>`;
+}
+
+async function submitExpensePayment(button) {
+  const id = button.dataset.id;
+  const confirm = document.getElementById("paymentConfirm");
+  if (!id || !confirm?.checked) {
+    confirm?.focus();
+    showToast("staff.payment.confirm", "error");
+    return;
+  }
+  setBusy(button, true, "staff.form.saving");
+  try {
+    await api.recordExpensePayment(id, {
+      paidOn: inputValue("paymentPaidOn"),
+      amountEUR: Number(inputValue("paymentAmount")),
+      bankReference: inputValue("paymentBankReference"),
+      note: inputValue("paymentNote")
+    });
+    showToast("staff.payment.saved", "success");
+    await renderDetail(id, "review");
+  } catch (error) {
+    const fields = Array.isArray(error?.payload?.fields) ? error.payload.fields : [];
+    if (fields.length) {
+      showToast(fields.map((issue) => issue.message).filter(Boolean).join(" ") || "staff.errors.validation", "error");
+    } else {
+      handleError(error);
+    }
+  } finally {
+    setBusy(button, false);
   }
 }
 
@@ -2937,7 +3052,12 @@ async function handleAction(button) {
   }
 
   if (action === "filter-submissions") {
-    await renderList(state.listScope, button.dataset.type || "");
+    await renderList(state.listScope, button.dataset.type || "", button.dataset.stage || "");
+    return;
+  }
+
+  if (action === "record-payment") {
+    await submitExpensePayment(button);
     return;
   }
 
@@ -3114,6 +3234,10 @@ function attachEvents() {
 
   document.addEventListener("input", (event) => {
     clearControlValidation(event.target);
+    if (event.target.matches?.("[data-list-search]")) {
+      filterSubmissionCards(event.target.value);
+      return;
+    }
     if (
       event.target.matches('[id^="expenseItemAmount"]') ||
       event.target.matches('[id^="invoiceQuantity"]') ||

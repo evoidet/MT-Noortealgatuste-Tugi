@@ -6,6 +6,7 @@ import { createInvoiceNotifier } from './invoice-notifications.js';
 import { generateLegacyInvoicePdf } from './documents.js';
 import { financialFileStem } from './financial-docx.js';
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -194,6 +195,29 @@ function validationFieldLabel(field) {
     return `Kulu ${number} ${labels[item[2]] || "väli"}`;
   }
   return validationFieldLabels[field] || field;
+}
+
+const expensePaymentSchema = z.object({
+  paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine((value) => !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime())),
+  amountEUR: z.union([z.number(), z.string()]).transform(Number)
+    .pipe(z.number().finite().positive().max(10_000_000)),
+  bankReference: z.string().trim().min(1).max(120),
+  note: z.string().trim().max(2_000).optional().default(""),
+  allocations: z.array(z.object({
+    rowKey: z.string().trim().max(64),
+    budgetLine: z.string().trim().max(240).optional().default(""),
+    fundingSource: z.string().trim().max(240).optional().default("")
+  }).strict()).max(50).optional().default([])
+}).strict();
+
+function paymentFieldMessage(field) {
+  return {
+    paidOn: "Sisesta väljamakse kuupäev.",
+    amountEUR: "Sisesta makstud summa.",
+    bankReference: "Sisesta LHV pangatehingu viide või arhiveerimistunnus.",
+    note: "Selgitus on liiga pikk."
+  }[field] || "Palun kontrolli välja.";
 }
 
 function containerIssueMessage(issue) {
@@ -1216,7 +1240,12 @@ export function createStaffApp({
     const scope = request.query.scope === "review" ? "review" : "mine";
     const type = request.query.type ? safeSubmissionType(String(request.query.type)) : null;
     if (request.query.type && !type) return response.status(400).json({ error: "INVALID_SUBMISSION_TYPE" });
-    const submissions = scope === "review"
+    // stage=payment: approved expense reports waiting for a recorded payout.
+    const paymentStage = scope === "review" && request.query.stage === "payment" &&
+      canReviewType(request.user, "expense");
+    const submissions = paymentStage
+      ? await database.listReviewableSubmissions(["expense"], { type: "expense", statuses: ["APPROVED"] })
+      : scope === "review"
       ? await database.listReviewableSubmissions(
           ["news", "expense", "invoice"].filter((entry) => canReviewType(request.user, entry)),
           { type }
@@ -1274,7 +1303,15 @@ export function createStaffApp({
     if (!canReadSubmission(request.user, submission, permissionContext)) {
       return response.status(404).json({ error: "NOT_FOUND" });
     }
-    response.json({ item: await summarizeSubmission(submission, database, true) });
+    const item = await summarizeSubmission(submission, database, true);
+    if (submission.type === "expense") {
+      // The author sees when the report was paid; reviewers see the details.
+      const { enabled, payment } = await readExpensePayment(submission.id).catch(() => ({ enabled: false, payment: null }));
+      item.paymentsEnabled = enabled;
+      item.payment = payment && (canReviewType(request.user, "expense") ? payment
+        : { paidOn: payment.paidOn, amountCents: payment.amountCents });
+    }
+    response.json({ item });
   }));
 
   app.patch("/api/staff/submissions/:id", mutationLimiter, auth.verifyCsrf, asyncRoute(async (request, response) => {
@@ -2141,6 +2178,65 @@ export function createStaffApp({
       });
       if (!validationResponse(response, error)) throw error;
     }
+  }));
+
+  // Payment of an APPROVED report, recorded by finance after the bank
+  // transfer. This is a record of a fact: it never starts a payment and never
+  // posts to accounting.
+  async function readExpensePayment(submissionId) {
+    if (typeof database.getExpensePayment !== "function") return { enabled: false, payment: null };
+    try {
+      return { enabled: true, payment: await database.getExpensePayment(submissionId) };
+    } catch (error) {
+      if (error?.code === "42P01") return { enabled: false, payment: null }; // migration 016 not applied
+      throw error;
+    }
+  }
+
+  app.post("/api/staff/submissions/:id/payment", mutationLimiter, auth.verifyCsrf, asyncRoute(async (request, response) => {
+    return database.withSubmissionLock(request.params.id, async () => {
+      const submission = await database.getSubmission(request.params.id);
+      if (!submission || submission.type !== "expense") return response.status(404).json({ error: "NOT_FOUND" });
+      if (!canReviewType(request.user, "expense")) return response.status(403).json({ error: "FORBIDDEN" });
+      if (submission.creatorId === request.user.id) return response.status(403).json({ error: "SELF_PAYMENT_FORBIDDEN" });
+      if (submission.status !== "APPROVED") return response.status(409).json({ error: "INVALID_WORKFLOW_STATE" });
+      const parsed = expensePaymentSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return response.status(422).json({ error: "VALIDATION_ERROR", message: "Dokumendis on parandamist vajavaid välju.",
+          fields: parsed.error.issues.map((issue) => ({ field: issue.path.join("."),
+            message: paymentFieldMessage(issue.path.join(".")) })) });
+      }
+      const input = parsed.data;
+      const fields = [];
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Tallinn" }).format(new Date());
+      if (input.paidOn > today) fields.push({ field: "paidOn", message: "Väljamakse kuupäev ei saa olla tulevikus." });
+      const approvedCents = (submission.data?.items || [])
+        .reduce((sum, item) => sum + Math.round(Number(item.requestedEUR ?? item.amount ?? 0) * 100), 0);
+      const amountCents = Math.round(input.amountEUR * 100);
+      if (amountCents !== approvedCents && !input.note) {
+        fields.push({ field: "note", message: "Makstud summa erineb hüvitatavast summast. Lisa selgitus." });
+      }
+      if (fields.length) {
+        return response.status(422).json({ error: "VALIDATION_ERROR", message: "Dokumendis on parandamist vajavaid välju.", fields });
+      }
+      const current = await readExpensePayment(submission.id);
+      if (!current.enabled) return response.status(503).json({ error: "EXPENSE_PAYMENTS_NOT_ENABLED" });
+      const record = { paidOn: input.paidOn, amountCents, bankReference: input.bankReference,
+        allocations: input.allocations, note: input.note };
+      const same = (payment) => payment && payment.paidOn === record.paidOn && payment.amountCents === record.amountCents &&
+        payment.bankReference === record.bankReference;
+      if (current.payment) {
+        return same(current.payment)
+          ? response.json({ payment: current.payment, replayed: true })
+          : response.status(409).json({ error: "EXPENSE_ALREADY_PAID", payment: current.payment });
+      }
+      const payment = await database.recordExpensePayment({ submissionId: submission.id, ...record, userId: request.user.id });
+      if (!same(payment)) return response.status(409).json({ error: "EXPENSE_ALREADY_PAID", payment });
+      await auditSafely({ user: request.user, action: "EXPENSE_PAYMENT_RECORDED", targetType: "expense",
+        targetId: submission.id, metadata: { amountCents, paidOn: input.paidOn, matchesApproved: amountCents === approvedCents },
+        ipHash: auth.clientIpHash(request) });
+      response.status(201).json({ payment });
+    });
   }));
 
   // Unsigned DigiDoc4 container with the report PDF and every document under

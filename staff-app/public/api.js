@@ -145,14 +145,21 @@ export const api = {
     return request("/logout", { method: "POST", json: {} });
   },
 
-  listSubmissions({ scope = "mine", type = "" } = {}) {
+  listSubmissions({ scope = "mine", type = "", stage = "" } = {}) {
     const params = new URLSearchParams({ scope });
 
     if (type) {
       params.set("type", type);
     }
+    if (stage) {
+      params.set("stage", stage);
+    }
 
     return request(`/submissions?${params.toString()}`);
+  },
+
+  recordExpensePayment(id, payment) {
+    return request(`/submissions/${encodeURIComponent(id)}/payment`, { method: "POST", json: payment });
   },
 
   createSubmission(type, data, idempotencyKey) {

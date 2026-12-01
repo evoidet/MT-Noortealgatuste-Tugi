@@ -598,7 +598,9 @@ export function openDatabase(storageDatabaseUrl, options = {}) {
       return result.rows.map(mapSubmission);
     },
 
-    async listReviewableSubmissions(types, { type = null, limit = 250 } = {}) {
+    // statuses: SUBMITTED/UNDER_REVIEW for review; finance also lists
+    // APPROVED expense reports that wait for payment.
+    async listReviewableSubmissions(types, { type = null, limit = 250, statuses = ["SUBMITTED", "UNDER_REVIEW"] } = {}) {
       const allowedTypes = Array.isArray(types) ? types.filter((entry) =>
         ["news", "expense", "invoice"].includes(entry)
       ) : [];
@@ -608,11 +610,12 @@ export function openDatabase(storageDatabaseUrl, options = {}) {
         FROM submissions AS s
         JOIN users AS u ON u.id = s.creator_id
         WHERE s.type = ANY($1::text[])
-          AND s.status IN ('SUBMITTED', 'UNDER_REVIEW')
+          AND s.status = ANY($4::text[])
           AND ($2::text IS NULL OR s.type = $2)
         ORDER BY s.updated_at DESC
         LIMIT $3
-      `, [allowedTypes, type, boundedLimit(limit, 250, 500)]);
+      `, [allowedTypes, type, boundedLimit(limit, 250, 500),
+        statuses.filter((status) => ["SUBMITTED", "UNDER_REVIEW", "APPROVED"].includes(status))]);
       return result.rows.map(mapSubmission);
     },
 
@@ -1011,6 +1014,37 @@ export function openDatabase(storageDatabaseUrl, options = {}) {
         ) AS delivered
       `, [submissionId, deliveryKey]);
       return result.rows[0]?.delivered === true;
+    },
+
+    // Migration 016. Callers treat a missing table as "payments not enabled".
+    async getExpensePayment(submissionId) {
+      const result = await pool.query(`SELECT submission_id, paid_on, amount_cents, bank_reference,
+        ledger_reference, allocations, note, recorded_by, recorded_at
+        FROM expense_payments WHERE submission_id = $1`, [submissionId]);
+      const row = result.rows[0];
+      if (!row) return null;
+      return {
+        submissionId: row.submission_id,
+        paidOn: row.paid_on instanceof Date ? row.paid_on.toISOString().slice(0, 10) : String(row.paid_on).slice(0, 10),
+        amountCents: Number(row.amount_cents),
+        bankReference: row.bank_reference,
+        ledgerReference: row.ledger_reference ?? null,
+        allocations: typeof row.allocations === "string" ? JSON.parse(row.allocations) : row.allocations ?? [],
+        note: row.note ?? "",
+        recordedBy: row.recorded_by,
+        recordedAt: row.recorded_at instanceof Date ? row.recorded_at.toISOString() : row.recorded_at
+      };
+    },
+
+    // Inserts once; a second call for the same report returns the stored row
+    // unchanged so the caller can tell a retry from a conflicting record.
+    async recordExpensePayment({ submissionId, paidOn, amountCents, bankReference, allocations = [], note = "", userId }) {
+      await pool.query(`INSERT INTO expense_payments
+        (submission_id, paid_on, amount_cents, bank_reference, allocations, note, recorded_by)
+        VALUES ($1, $2, $3, $4, $5::jsonb, NULLIF($6, ''), $7)
+        ON CONFLICT (submission_id) DO NOTHING`,
+      [submissionId, paidOn, amountCents, bankReference, JSON.stringify(allocations), note, userId]);
+      return this.getExpensePayment(submissionId);
     },
 
     // Expense rows already claimed by other reports. Drafts and rejected

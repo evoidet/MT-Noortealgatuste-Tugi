@@ -13,7 +13,7 @@ import { renderSubmissionPreview } from "../public/previews.js";
 test("data repair is ordered between immutable migrations 002 and 003", async () => {
   const migrations = await loadMigrations();
   assert.deepEqual(migrations.map((migration) => migration.version),
-    ["001", "002", "002a", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015"]);
+    ["001", "002", "002a", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016"]);
 });
 
 async function fixture(t, versions = ["001", "002", "002a", "003", "004", "005", "006", "007", "008", "009", "010", "011"]) {
@@ -921,4 +921,72 @@ test("signing container: download, structural check of the signed upload, tamper
   // The PDF mailed after submission is byte-identical to the signed one.
   const mailedPdf = sent[0].attachments.find((file) => file.filename === pdfName);
   assert.deepEqual(mailedPdf.content, unsigned.file(pdfName).asNodeBuffer());
+});
+
+test("payment is recorded once by finance for an approved report, never by its author", async (t) => {
+  const all = ["001", "002", "002a", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015"];
+  for (const withPayments of [false, true]) {
+    const { engine, database, user } = await fixture(t, withPayments ? [...all, "016"] : all);
+    await engine.exec("DROP INDEX submissions_published_news_idx; ALTER TABLE submissions DROP COLUMN published_at");
+    database.withSubmissionLock = async (_id, work) => work();
+    const config = loadConfig({ environment: "test", appUrl: "http://localhost:3100",
+      googleCallbackUrl: "http://localhost:3100/api/staff/auth/google/callback",
+      allowedGoogleDomain: "example.test", allowedStaffEmails: [], adminEmails: [],
+      reimbursementRecipients: [{ email: "fixture@example.test", name: "Synthetic Staff" }],
+      financeNotificationEmail: "finance@example.test", storageDatabaseUrl: "postgresql://unused.invalid/test",
+      sessionSecret: "synthetic-session-secret-for-test-only-1234567890", blobReadWriteToken: "",
+      googleClientId: "", googleClientSecret: "", openAiApiKey: "",
+      smtpHost: "", smtpUser: "", smtpPassword: "", mailFrom: "", enableDevAuth: false });
+    const finance = await database.upsertUser({ googleSubject: "synthetic-finance", email: "finance@example.test", name: "Finance" });
+    await database.setUserRole(finance.id, "finance");
+    const login = async (who, token) => {
+      await database.createSession({ tokenHash: createHash("sha256").update(token).digest("base64url"),
+        userId: who.id, expiresAt: new Date(Date.now() + 3600000).toISOString(), userAgentHash: null, ipHash: null });
+      return `${config.cookieName}=${token}`;
+    };
+    const { app } = createStaffApp({ config, database,
+      privateAttachmentReader: async () => ({ buffer: Buffer.from("%PDF-1.3 synthetic") }),
+      mailService: { async sendExpenseSubmitted() {} } });
+    const as = async (cookie) => {
+      const csrf = (await request(app).get("/api/staff/session").set("Cookie", cookie)).body.csrfToken;
+      return (method, path, body) => request(app)[method](path).set("Cookie", cookie).set("X-CSRF-Token", csrf).send(body);
+    };
+    const owner = await as(await login(user, `owner-${withPayments}`));
+    const financeCookie = await login(finance, `finance-${withPayments}`);
+    const reviewer = await as(financeCookie);
+    const id = (await owner("post", "/api/staff/submissions", { type: "expense", data: {
+      project: "G01 – Noorte Tunnustusgala", projectCode: "G01", email: "fixture@example.test", accountHolder: "Synthetic Staff",
+      iban: "EE371010101010101010", expenseCategory: "Transport", date: "2026-11-15", location: "Narva",
+      activity: "Osalesin.", purpose: "Transport.", result: "Tehtud.",
+      items: [{ date: "2026-11-14", documentNumber: `PAY-${withPayments}`, vendor: "Takso", description: "Sõit", amount: 21.01 }] } })).body.item.id;
+    await database.createAttachment({ submissionId: id, uploaderId: user.id, originalName: "tsekk.pdf",
+      mimeType: "application/pdf", kind: "primary", size: 18, storageName: `s-${withPayments}`, sha256: "b".repeat(64) });
+    const payment = { paidOn: "2026-11-20", amountEUR: 21.01, bankReference: "LHV-SYNTH-001" };
+    assert.equal((await owner("post", `/api/staff/submissions/${id}/submit`, {})).status, 200);
+    assert.equal((await reviewer("post", `/api/staff/submissions/${id}/payment`, payment)).status, 409, "not yet approved");
+    assert.equal((await reviewer("post", `/api/staff/submissions/${id}/review`, { decision: "approve" })).status, 200);
+    assert.equal((await owner("post", `/api/staff/submissions/${id}/payment`, payment)).status, 403);
+
+    const first = await reviewer("post", `/api/staff/submissions/${id}/payment`, payment);
+    if (!withPayments) {
+      assert.equal(first.status, 503);
+      assert.equal(first.body.error, "EXPENSE_PAYMENTS_NOT_ENABLED");
+      continue;
+    }
+    assert.equal(first.status, 201);
+    assert.deepEqual({ paidOn: first.body.payment.paidOn, amountCents: first.body.payment.amountCents },
+      { paidOn: "2026-11-20", amountCents: 2101 });
+    const retry = await reviewer("post", `/api/staff/submissions/${id}/payment`, payment);
+    assert.deepEqual([retry.status, retry.body.replayed], [200, true]);
+    const other = await reviewer("post", `/api/staff/submissions/${id}/payment`, { ...payment, bankReference: "LHV-OTHER" });
+    assert.equal(other.status, 409);
+    const partial = await reviewer("post", `/api/staff/submissions/${id}/payment`, { ...payment, amountEUR: 20 });
+    assert.equal(partial.status, 422, "a different amount needs an explanation");
+
+    const ownerView = (await request(app).get(`/api/staff/submissions/${id}`).set("Cookie", `${config.cookieName}=owner-${withPayments}`)).body.item;
+    assert.deepEqual(ownerView.payment, { paidOn: "2026-11-20", amountCents: 2101 });
+    const financeView = (await request(app).get(`/api/staff/submissions/${id}`).set("Cookie", financeCookie)).body.item;
+    assert.equal(financeView.payment.bankReference, "LHV-SYNTH-001");
+    assert.equal(financeView.status, "APPROVED", "payment does not rewrite the approval status");
+  }
 });

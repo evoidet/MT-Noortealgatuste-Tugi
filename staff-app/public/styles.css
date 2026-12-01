@@ -2924,3 +2924,21 @@ body.staff-page .staff-news-preview .news-article-heading h1 {
   margin: 0;
   padding-left: 1.2em;
 }
+
+/* Kuluaruanne: finance list search and payment block */
+.staff-list-search {
+  max-width: 520px;
+  margin: 4px 0 16px;
+}
+
+.staff-search-empty {
+  color: var(--staff-muted);
+}
+
+.staff-payment-section {
+  margin-top: 16px;
+}
+
+.staff-payment-section[data-state="paid"] {
+  border-left: 4px solid var(--staff-green);
+}
