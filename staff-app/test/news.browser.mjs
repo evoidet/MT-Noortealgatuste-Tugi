@@ -149,7 +149,10 @@ try {
       let result = {};
       if (path.endsWith("/session")) result = { authenticated, user, csrfToken: "synthetic",
         permissions: ["expense:create", "invoice:create", ...["expense", "invoice"].flatMap((t) => ["read", "update", "submit"].map((a) => `${t}:${a}:own`))],
-        reimbursementRecipients: [{ email: user.email, name: user.name }] };
+        reimbursementRecipients: [{ email: user.email, name: user.name }],
+        // The real /session sends the active Kuluaruanne project list.
+        expensePolicy: { rules: { requireReceiptPerRow: true, requirePaymentProof: true },
+          projects: [{ code: "G01", name: "Noorte Tunnustusgala", label: "G01 – Noorte Tunnustusgala" }] } };
       else if (path.endsWith("/logout")) authenticated = false;
       else if (path.endsWith("/submit")) { item.status = type === "invoice" ? "APPROVED" : "SUBMITTED"; result = { item }; }
       else if (path.endsWith("/submissions") && req.method() === "POST") {
@@ -167,10 +170,25 @@ try {
     await page.reload();
     await page.locator("#authenticatedShell").waitFor({ state: "visible" });
     await page.evaluate((lang) => window.I18N.setLanguage(lang), language);
+    // New invoices live in the financial module; the legacy invoice form is
+    // reached through its archive card on the home view.
+    if (type === "invoice") await page.locator('[data-action="navigate"][data-view="mine"][data-type="invoice"]').click();
     await page.locator(`[data-action="start-form"][data-type="${type}"]`).click();
+    // Required selects (project, reimbursement recipient) take their first real option.
+    for (const select of await page.locator("#submissionForm select[required]").all()) {
+      const value = await select.evaluate((el) => [...el.options].find((option) => option.value)?.value);
+      assert.ok(value, "required select offers a choice");
+      await select.selectOption(value);
+    }
+    // Typed fields get values of their type (email, IBAN) so the form's own
+    // validation accepts the draft; free text stays long to exercise layout.
     for (const field of await page.locator("#submissionForm input[required], #submissionForm textarea[required]").all()) {
       const inputType = await field.getAttribute("type");
-      await field.fill(inputType === "date" ? "2026-09-09" : inputType === "number" ? "12.35" : "Synthetic long text ".repeat(5));
+      const id = await field.getAttribute("id");
+      await field.fill(inputType === "date" ? "2026-09-09" : inputType === "number" ? "12.35"
+        : inputType === "email" ? "fixture@example.test"
+        : /Iban$/.test(id || "") ? "EE382200221020145685"
+        : "Synthetic long text ".repeat(5));
     }
     await checkLayout(page, width, `${type} editor ${language}`);
     await page.locator('[data-action="save-draft"]').click();
@@ -182,7 +200,8 @@ try {
     await page.locator('#brandHomeButton').click();
     await page.locator('[data-action="open-submission"]').first().click();
     await page.locator('[data-action="edit-submission"]').click();
-    assert.equal(await page.locator(`#${type}Project`).inputValue(), item.data.project);
+    // Kuluaruanne selects the project by code; the invoice keeps free text.
+    assert.equal(await page.locator(`#${type}Project`).inputValue(), type === "expense" ? item.data.projectCode : item.data.project);
     await page.locator('#submissionForm button[type="submit"]').click();
     await page.locator(".staff-preview-view").waitFor();
     await checkLayout(page, width, `${type} preview ${language}`);
