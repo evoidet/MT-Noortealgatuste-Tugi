@@ -74,7 +74,7 @@ export function loadNewsItems(source) {
     timeout: 1_000
   });
 
-  const items = sandbox.window.NEWS_ITEMS;
+  const items = sandbox.window.NEWS_CATALOGUE || sandbox.window.NEWS_ITEMS;
 
   if (!Array.isArray(items)) {
     throw new Error("news-data.js did not expose NEWS_ITEMS.");

@@ -23,7 +23,8 @@ import {
 } from "./documents.js";
 import { archiveFingerprint, createDriveArchiveService } from "./drive-archive.js";
 import { assertInvoiceAttachments, createMailService } from "./mail.js";
-import { createGitHubNewsPublisher } from "./github-news.js";
+import { createGitHubFilePublisher, createGitHubNewsPublisher } from "./github-news.js";
+import { contentRoutes, PARTNERS_FILE } from "./content-routes.js";
 import { publishedArticlesForReconciliation } from "./news-reconciliation.js";
 import { safeOperationalError } from "./safe-errors.js";
 import { toRepositoryNewsItem } from "./news-publishing.js";
@@ -564,10 +565,17 @@ export function createStaffApp({
   privateAttachmentReader = readPrivateAttachment,
   privateAttachmentOpener = openPrivateAttachment,
   newsPublisher = config.environment === "test" && (!config.githubToken || !config.githubRepository)
-    ? { publish: async () => ({ published: true, unchanged: false, operation: "add", commitSha: "test-commit" }) }
+    ? {
+        publish: async () => ({ published: true, unchanged: false, operation: "add", commitSha: "test-commit" }),
+        remove: async () => ({ removed: true, unchanged: false, commitSha: "test-commit" })
+      }
     : createGitHubNewsPublisher(config, {
       loadPublishedArticles: () => publishedArticlesForReconciliation(database, config.publicSiteOrigin)
-    })
+    }),
+  contentFilePublisher = config.environment === "test" && (!config.githubToken || !config.githubRepository)
+    ? { write: async () => ({ unchanged: false, commitSha: "test-commit" }) }
+    : createGitHubFilePublisher(config, PARTNERS_FILE),
+  contentBlobClient = undefined
 }) {
   const app = express();
   const notifyInvoice = createInvoiceNotifier({ database, mailService });
@@ -1127,8 +1135,9 @@ export function createStaffApp({
   app.use(express.json({ limit: "256kb", strict: true }));
   // Published image requests have their own publication/attachment checks below.
   // Avoid a session lookup/write for every image requested by a signed-in member.
-  app.use((request, response, next) => request.path.startsWith('/api/staff/public/news/')
-    ? next() : auth.optionalSession(request, response, next));
+  app.use((request, response, next) => (
+    request.path.startsWith('/api/staff/public/news/') || request.path.startsWith('/api/staff/public/media/')
+  ) ? next() : auth.optionalSession(request, response, next));
 
   app.use("/assets", express.static(sharedAssetsDirectory, {
     dotfiles: "deny",
@@ -1229,9 +1238,68 @@ export function createStaffApp({
       stream.pipe(response);
     })
   );
+  // Media library images are public website assets (partner logos, photos).
+  // Only rows of media_assets are served here; submission and finance
+  // attachments are never reachable through this route.
+  app.get(
+    "/api/staff/public/media/:id",
+    publicMediaLimiter,
+    asyncRoute(async (request, response, next) => {
+      if (!/^[0-9a-f-]{36}$/i.test(request.params.id)) return response.status(404).json({ error: "NOT_FOUND" });
+      const media = await database.getMedia(request.params.id);
+      if (!media) return response.status(404).json({ error: "NOT_FOUND" });
+      let opened;
+      try {
+        opened = await privateAttachmentOpener({ config, attachment: media, ...(contentBlobClient ? { blobClient: contentBlobClient } : {}) });
+      } catch {
+        return response.status(404).json({ error: "NOT_FOUND" });
+      }
+      if (!opened || opened.statusCode !== 200 || !opened.stream) {
+        return response.status(404).json({ error: "NOT_FOUND" });
+      }
+      // Replacing a file keeps its URL, so caches are short and revalidated by ETag.
+      const cacheControl = "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400";
+      response.set("ETag", `"${media.sha256.slice(0, 32)}"`);
+      if (request.query.w !== undefined || request.query.format !== undefined) {
+        const width = Number(request.query.w);
+        const format = String(request.query.format || "webp");
+        if (![480, 960, 1440].includes(width) || !["webp", "avif"].includes(format)) {
+          await opened.stream.cancel();
+          return response.status(400).json({ error: "INVALID_IMAGE_VARIANT" });
+        }
+        try {
+          const { responsivePublicImage } = await import("./public-image.js");
+          const buffer = await responsivePublicImage(opened, width, format);
+          return response.set({ "Content-Type": `image/${format}`, "Cache-Control": cacheControl, "X-Content-Type-Options": "nosniff" }).send(buffer);
+        } catch (error) {
+          if (error.code !== "IMAGE_BUSY") return response.status(422).json({ error: "IMAGE_PROCESSING_FAILED" });
+        }
+      }
+      response.set({
+        "Content-Type": media.mimeType,
+        "Content-Length": String(opened.blob.size),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": cacheControl
+      });
+      const stream = Readable.fromWeb(opened.stream);
+      stream.once("error", next);
+      response.once("close", () => stream.destroy());
+      stream.pipe(response);
+    })
+  );
+
   app.post("/api/staff/logout", auth.requireSession, auth.verifyCsrf, auth.logout);
 
   app.use("/api/staff", auth.requireSession);
+
+  app.use("/api/staff/content", contentRoutes({
+    config,
+    database,
+    auth,
+    limiter: mutationLimiter,
+    filePublisher: contentFilePublisher,
+    blobClient: contentBlobClient
+  }));
 
   app.use("/api/staff/financial", financialRoutes({ database, auth, mailService, background, limiter: mutationLimiter }));
   app.use('/api/staff/resignations', resignationRoutes({ database, auth, limiter: mutationLimiter }));
@@ -1835,6 +1903,88 @@ export function createStaffApp({
       ipHash: auth.clientIpHash(request)
     });
     response.json({ item: await summarizeSubmission(updated, database, true) });
+    });
+  }));
+
+  // ---------- News lifecycle: unpublish and delete (functional update 1.0) ----------
+
+  const canManageNews = (user, submission) => submission?.type === "news" && (
+    submission.creatorId === user.id || hasPermission(user, "news:unpublish:all")
+  );
+
+  // Unpublishing removes the article from published-news.json first and only
+  // then returns it to DRAFT. A failed GitHub commit leaves it PUBLISHED, so
+  // the operation can simply be retried; removal of an absent article is a no-op.
+  app.post("/api/staff/submissions/:id/unpublish", mutationLimiter, auth.verifyCsrf, asyncRoute(async (request, response) => {
+    return database.withSubmissionLock(request.params.id, async () => {
+      const submission = await database.getSubmission(request.params.id);
+      if (!submission || !canManageNews(request.user, submission)) return response.status(404).json({ error: "NOT_FOUND" });
+      if (submission.status !== "PUBLISHED") {
+        return response.status(409).json({ error: "NEWS_NOT_PUBLISHED", message: "Uudis ei ole avaldatud." });
+      }
+      let result;
+      try {
+        result = await newsPublisher.remove(submission.id, { title: submission.data?.title || "" });
+      } catch (error) {
+        console.error("news_unpublish_failed", { submissionId: submission.id, ...safeOperationalError(error, "NEWS_UNPUBLISH_FAILED") });
+        return response.status(error.status || 502).json({
+          error: error.code || "NEWS_UNPUBLISH_FAILED",
+          message: "Uudise eemaldamine veebilehelt ebaõnnestus. Proovige uuesti."
+        });
+      }
+      const updated = await database.setSubmissionStatus({
+        id: submission.id,
+        status: "DRAFT",
+        userId: request.user.id,
+        event: "NEWS_UNPUBLISHED",
+        expectedStatuses: ["PUBLISHED"]
+      });
+      await auditSafely({
+        user: request.user,
+        action: "NEWS_UNPUBLISHED",
+        targetType: "news",
+        targetId: submission.id,
+        metadata: { slug: submission.data?.slug || "", commitSha: result.commitSha || null, unchanged: Boolean(result.unchanged) },
+        ipHash: auth.clientIpHash(request)
+      });
+      response.json({ item: await summarizeSubmission(updated, database, true) });
+    });
+  }));
+
+  // Only unpublished news can be deleted. Published articles must be
+  // unpublished first, so nothing public ever points at deleted images.
+  app.delete("/api/staff/submissions/:id", mutationLimiter, auth.verifyCsrf, asyncRoute(async (request, response) => {
+    return database.withSubmissionLock(request.params.id, async () => {
+      const submission = await database.getSubmission(request.params.id);
+      if (!submission || !canManageNews(request.user, submission)) return response.status(404).json({ error: "NOT_FOUND" });
+      if (!["DRAFT", "NEEDS_CHANGES"].includes(submission.status)) {
+        return response.status(409).json({ error: "NEWS_DELETE_NOT_ALLOWED", message: "Avaldatud uudist ei saa kustutada. Eemaldage see enne veebilehelt." });
+      }
+      const attachments = await database.listAttachments(submission.id, { includePending: true });
+      for (const attachment of attachments) {
+        if (attachment.storageStatus === "ready") {
+          await deleteAttachmentPermanently({
+            config,
+            attachment,
+            markDeletePending: () => database.markAttachmentDeletePending(attachment.id),
+            deleteRecord: () => database.deleteAttachment(attachment.id)
+          });
+        } else {
+          if (attachment.blobPathname) await deleteStoredFile({ config, attachment }).catch(() => {});
+          await database.deleteAttachment(attachment.id);
+        }
+      }
+      const deleted = await database.deleteNewsDraft(submission.id);
+      if (!deleted) return response.status(409).json({ error: "NEWS_DELETE_NOT_ALLOWED" });
+      await auditSafely({
+        user: request.user,
+        action: "NEWS_DELETED",
+        targetType: "news",
+        targetId: submission.id,
+        metadata: { slug: submission.data?.slug || "", title: String(submission.data?.title || "").slice(0, 180), attachments: attachments.length },
+        ipHash: auth.clientIpHash(request)
+      });
+      response.status(204).end();
     });
   }));
 

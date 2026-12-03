@@ -152,7 +152,18 @@ export function toRepositoryNewsItem(submission, attachments = [], publicSiteOri
   const data = submission.data ?? {};
   const sourceLanguage = normalizeNewsLanguage(data.language);
   const primary = attachments.find((entry) => entry.kind === "primary" && entry.storageStatus === "ready");
-  const additional = attachments.filter((entry) => entry.kind !== "primary" && entry.storageStatus === "ready");
+  // Gallery order follows additionalImageAttachmentIds when the editor set one;
+  // images without an explicit position keep their upload order after them.
+  const order = Array.isArray(data.additionalImageAttachmentIds) ? data.additionalImageAttachmentIds : [];
+  const position = (entry) => {
+    const index = order.indexOf(entry.id);
+    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  const additional = attachments
+    .filter((entry) => entry.kind !== "primary" && entry.storageStatus === "ready")
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => (position(a.entry) - position(b.entry)) || (a.index - b.index))
+    .map(({ entry }) => entry);
   const base = {
     title: String(data.title || "").trim(),
     excerpt: String(data.summary || data.excerpt || "").trim(),
@@ -198,6 +209,33 @@ export function toRepositoryNewsItem(submission, attachments = [], publicSiteOri
     project: data.project || "",
     registrationUrl: safePublicExternalUrl(data.registrationUrl),
     links: normalizeNewsLinks(data),
+    ...optionalPublicationFields(data, publicSiteOrigin),
     translations
   };
+}
+
+// Optional fields are emitted only when set, so existing articles keep an
+// unchanged JSON representation (no needless commits or redeploys).
+function optionalPublicationFields(data, publicSiteOrigin) {
+  const fields = {};
+  if (data.pinned === true) fields.pinned = true;
+  if (typeof data.publishAt === "string" && Number.isFinite(Date.parse(data.publishAt))) {
+    fields.publishAt = new Date(Date.parse(data.publishAt)).toISOString();
+  }
+  if (typeof data.eventId === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(data.eventId)) fields.eventId = data.eventId;
+  if (typeof data.projectCode === "string" && /^[A-Z]\d{2}$/.test(data.projectCode)) fields.projectCode = data.projectCode;
+  const related = (Array.isArray(data.relatedIds) ? data.relatedIds : [])
+    .filter((id) => typeof id === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && id !== data.slug)
+    .slice(0, 3);
+  if (related.length) fields.relatedIds = related;
+  const ctaUrl = safePublicExternalUrl(data.cta?.url);
+  const ctaLabel = String(data.cta?.label || "").trim();
+  if (ctaUrl && ctaLabel) {
+    fields.cta = { label: ctaLabel, url: ctaUrl, ...(data.cta.kind === "registration" ? { kind: "registration" } : {}) };
+  }
+  if (String(data.seoTitle || "").trim()) fields.seoTitle = String(data.seoTitle).trim();
+  if (String(data.seoDescription || "").trim()) fields.seoDescription = String(data.seoDescription).trim();
+  const ogImage = absolutePublicUrl(publicSiteOrigin, safePublicImageUrl(data.ogImage));
+  if (ogImage) fields.ogImage = ogImage;
+  return fields;
 }

@@ -12,6 +12,8 @@ const rolePermissions = Object.freeze({
   editor: new Set([
     "expense:create",
     "news:create",
+    // Editors manage the public content library (partners, media).
+    "content:manage",
     ...ownPermissions("expense"),
     ...ownPermissions("news")
   ]),
@@ -35,6 +37,9 @@ const rolePermissions = Object.freeze({
     "attachment:read:all",
     "audit:read",
     "news:export",
+    "content:manage",
+    // Admins can take down any published article and delete any news draft.
+    "news:unpublish:all",
     ...ownPermissions("expense"),
     ...ownPermissions("news")
   ])

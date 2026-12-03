@@ -1,9 +1,7 @@
 import { optimizeImages } from "./optimize-images.mjs";
-import { buildContent, draftAssetPaths } from "./build-content.mjs";
-import { loadNewsItems } from "../scripts/lib/news-catalog.mjs";
-import { readFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { cp, mkdir, readdir, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { cp, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -69,9 +67,18 @@ for (const entry of await readdir(projectRoot, { withFileTypes: true })) {
 }
 
 // Photos prepared for draft articles are not deployed until the article is published.
-const draftAssetPrefixes = draftAssetPaths(
-  loadNewsItems(await readFile(resolve(projectRoot, "news-data.js"), "utf8"))
-);
+// Content steps run whenever the site has a news catalogue.
+const contentTools = existsSync(resolve(projectRoot, "news-data.js"))
+  ? {
+      ...(await import("./build-content.mjs")),
+      ...(await import("../scripts/lib/news-catalog.mjs"))
+    }
+  : null;
+const draftAssetPrefixes = contentTools
+  ? contentTools.draftAssetPaths(
+      contentTools.loadNewsItems(await readFile(resolve(projectRoot, "news-data.js"), "utf8"))
+    )
+  : [];
 
 // Team JPGs are rebuild sources, never public downloads. Only their WebP variants ship.
 await cp(resolve(projectRoot, "assets"), resolve(outputDirectory, "assets"), {
@@ -88,8 +95,10 @@ await cp(resolve(projectRoot, "staff-app/public"), resolve(outputDirectory, "adm
 
 // Draft text removal, folder galleries, article pages and sitemap. Runs before
 // image optimisation so the generated article pages get responsive images too.
-const content = await buildContent(projectRoot, outputDirectory);
-console.log(`Content: ${content.articles} public articles, ${content.galleries} galleries, drafts excluded: ${content.draftIds.join(", ") || "none"}.`);
+if (contentTools) {
+  const content = await contentTools.buildContent(projectRoot, outputDirectory);
+  console.log(`Content: ${content.articles} public articles, ${content.galleries} galleries, drafts excluded: ${content.draftIds.join(", ") || "none"}.`);
+}
 
 await optimizeImages(projectRoot, outputDirectory, publicFiles);
 

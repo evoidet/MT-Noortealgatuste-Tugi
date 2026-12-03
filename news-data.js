@@ -137,8 +137,9 @@
     const at = Date.parse(item.publishAt);
     return !Number.isFinite(at) || at <= Date.now();
   };
-  // Build tools evaluate this file without a browser location. They keep the
-  // complete catalogue (drafts included) so draft slugs stay reserved.
+  // Build tools and the staff app read the complete catalogue (drafts
+  // included) so draft slugs stay reserved. Pages only see NEWS_ITEMS.
+  windowObject.NEWS_CATALOGUE = items;
   const inBrowser = Boolean(windowObject.location) && typeof URLSearchParams === "function";
   const searchParams = inBrowser ? new URLSearchParams(windowObject.location.search || "") : null;
   const pathArticleId = (String(windowObject.location?.pathname || "")
@@ -149,12 +150,10 @@
     /^(localhost|127\.0\.0\.1|\[::1\])$/.test(String(windowObject.location?.hostname || ""));
   windowObject.NEWS_ARTICLE_ID = requestedArticleId;
   windowObject.NEWS_PREVIEW = Boolean(localPreview);
-  if (inBrowser) {
-    windowObject.NEWS_ITEMS = windowObject.NEWS_ITEMS.filter(function (item) {
-      if (localPreview && item.id === requestedArticleId) return true;
-      return item.published === true && isVisibleNow(item);
-    });
-  }
+  windowObject.NEWS_ITEMS = windowObject.NEWS_ITEMS.filter(function (item) {
+    if (localPreview && item.id === requestedArticleId) return true;
+    return item.published === true && isVisibleNow(item);
+  });
 
   const isPublishedArticle = function (item) {
     return item && item.published === true && isVisibleNow(item) && typeof item.id === "string" && item.id.trim() &&
