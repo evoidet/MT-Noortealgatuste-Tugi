@@ -1637,12 +1637,14 @@ function expenseForm(data) {
       <div class="staff-form-grid">
         ${fileField({ id: "expenseAdditionalDocuments", label: "staff.expense.otherDocuments", group: "expense-additional", accept: EXPENSE_FILE_ACCEPT, multiple: true, hint: "staff.expense.otherDocumentsHint" })}
       </div>
+      ${state.session?.aiReceiptExtractionAvailable ? `
       <div class="staff-signing-actions">
         <button class="staff-button staff-button--secondary" type="button" data-action="extract-expense-documents">
           <span aria-hidden="true">✦</span><span>${escapeHtml(t("staff.expense.aiExtract"))}</span>
         </button>
         <small>${escapeHtml(t("staff.expense.aiExtractHint"))}</small>
-      </div>
+        <small class="staff-ai-notice" role="note">${escapeHtml(t("staff.expense.aiExtractNotice"))}</small>
+      </div>` : ""}
     </section>
 
     ${expenseSigningSection()}
@@ -2336,6 +2338,9 @@ async function saveDraft(button) {
 
 async function extractExpenseDocuments(button) {
   if (state.formOperation || state.formType !== "expense") return;
+  if (!state.session?.aiReceiptExtractionAvailable) return;
+  // Receipt images leave the organisation: ask every time.
+  if (!window.confirm(t("staff.expense.aiExtractConfirm"))) return;
   const finishOperation = beginFormOperation(button, "staff.expense.aiExtracting");
   try {
     const saved = await saveData("expense", collectExpenseData());

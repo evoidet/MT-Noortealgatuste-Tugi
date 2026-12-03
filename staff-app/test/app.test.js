@@ -7,7 +7,7 @@ import { loadConfig } from "../src/config.js";
 import { DOCX_CONTENT_TYPE, DocumentValidationError } from "../src/documents.js";
 import { createMailService } from "../src/mail.js";
 
-function testConfig() {
+function testConfig(overrides = {}) {
   return loadConfig({
     environment: "test",
     appUrl: "http://localhost:3100",
@@ -25,7 +25,8 @@ function testConfig() {
     smtpUser: "",
     smtpPassword: "",
     mailFrom: "",
-    enableDevAuth: false
+    enableDevAuth: false,
+    ...overrides
   });
 }
 
@@ -825,8 +826,33 @@ test("manual expense AI returns a suggestion without mutating the saved draft", 
   assert.equal(database.operations.includes("audit:AI_TEXT_IMPROVED"), true);
 });
 
-test("expense document AI is owner-only, review-only and links suggestions to stored evidence", async () => {
+test("expense document AI is off by default: no file is read or sent and the button is hidden", async () => {
   const config = testConfig();
+  assert.equal(config.aiReceiptExtractionEnabled, false);
+  const database = expenseRouteDatabase();
+  let reads = 0;
+  let calls = 0;
+  const { app } = createStaffApp({
+    config,
+    database,
+    aiAssistant: { available: true, async extractExpenseDocuments() { calls += 1; return { items: [], warnings: [] }; } },
+    privateAttachmentReader: async () => { reads += 1; return { buffer: Buffer.from("%PDF-private") }; },
+    mailService
+  });
+  const cookie = `${config.cookieName}=test-session-token`;
+  const session = await request(app).get("/api/staff/session").set("Cookie", cookie);
+  assert.equal(session.body.aiReceiptExtractionAvailable, false);
+  const response = await request(app)
+    .post(`/api/staff/submissions/${database.current.id}/ai-extract-expense`)
+    .set("Cookie", cookie).set("X-CSRF-Token", session.body.csrfToken).send({});
+  assert.equal(response.status, 403);
+  assert.equal(response.body.error, "AI_RECEIPT_EXTRACTION_DISABLED");
+  assert.equal(reads, 0);
+  assert.equal(calls, 0);
+});
+
+test("expense document AI is owner-only, review-only and links suggestions to stored evidence", async () => {
+  const config = testConfig({ aiReceiptExtractionEnabled: true });
   const database = expenseRouteDatabase();
   const seen = [];
   const { app } = createStaffApp({
@@ -845,6 +871,7 @@ test("expense document AI is owner-only, review-only and links suggestions to st
   });
   const cookie = `${config.cookieName}=test-session-token`;
   const session = await request(app).get("/api/staff/session").set("Cookie", cookie);
+  assert.equal(session.body.aiReceiptExtractionAvailable, true);
   const response = await request(app)
     .post(`/api/staff/submissions/${database.current.id}/ai-extract-expense`)
     .set("Cookie", cookie).set("X-CSRF-Token", session.body.csrfToken).send({});
@@ -914,9 +941,18 @@ test("expense submission reaches a mocked Nodemailer transport with safe Gmail o
     user: "staff@noortetugi.ee",
     pass: smtpPassword
   });
-  assert.equal(messages.length, 1);
+  // Internal package + the short submitter confirmation (on by default since
+  // the owner decision of 2026-12-04).
+  assert.equal(messages.length, 2);
   assert.equal(messages[0].to, "finance@noortetugi.ee");
   assert.equal(messages[0].attachments.length, 1);
+  const confirmation = messages[1];
+  assert.notEqual(confirmation.to, "finance@noortetugi.ee");
+  assert.equal(confirmation.cc, undefined);
+  assert.equal(confirmation.bcc, undefined);
+  assert.equal(confirmation.attachments, undefined);
+  assert.match(confirmation.subject, /on esitatud/);
+  assert.match(confirmation.text, /ei tähenda, et aruanne on heaks kiidetud/);
   assert.equal(messages[0].attachments[0].contentType, "application/zip");
   // SECURITY: only the configured internal copies; the applicant is not copied.
   assert.deepEqual(messages[0].cc, [

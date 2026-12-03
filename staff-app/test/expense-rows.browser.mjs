@@ -34,10 +34,15 @@ let draft = {
 };
 const initialDraft = structuredClone(draft);
 const patches = [];
+// AI receipt reading is off by default (owner decision 2026-12-04).
+let aiReceiptExtractionAvailable = false;
+const aiRequests = [];
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   const json = (data, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
-  if (path === '/api/staff/session') return json({ authenticated: true, csrfToken: 'synthetic',
+  if (path.endsWith('/ai-extract-expense')) { aiRequests.push(path); return json({ items: [], warnings: [] }); }
+  if (path === '/api/staff/session') return json({ authenticated: true, csrfToken: 'synthetic', aiAvailable: true,
+    aiReceiptExtractionAvailable,
     user: { id: 'synthetic', name: 'Õie Ööäär', email: 'synthetic@example.test', role: 'member' },
     permissions: ['expense:create', 'expense:read:own', 'expense:update:own', 'expense:submit:own'],
     financialAccess: false, documentTemplates: { expense: true },
@@ -105,6 +110,8 @@ try {
     await page.locator('#expenseSigningStatus[data-state="issues"]').waitFor();
     assert.match(await page.locator('#expenseSigningStatus').innerText(), /kuluaruanne_ka-6f1d2c3b_ooaar_oie\.asice/);
     assert.doesNotMatch(await signing.innerText(), /kehtiv allkiri|allkiri on kehtiv/i);
+    // Disabled by default: no AI receipt button is offered at all.
+    assert.equal(await page.locator('[data-action="extract-expense-documents"]').count(), 0);
     await page.screenshot({ path: resolve(output, `expense-rows-${width}.png`), fullPage: true });
     // No horizontal page scroll; report the widest offenders if there is one.
     const overflow = await page.evaluate(() => {
@@ -134,6 +141,30 @@ try {
       assert.equal(saved.amount, 21.01);
     }
     assert.deepEqual(errors, []);
+    await page.close();
+  }
+  // Enabled for an environment: the button carries a clear external-service
+  // notice and asks for confirmation; cancelling sends nothing.
+  aiReceiptExtractionAvailable = true;
+  for (const width of [390, 1440]) {
+    draft = structuredClone(initialDraft);
+    const page = await browser.newPage({ viewport: { width, height: 1000 } });
+    await page.route('**/*', (route) => route.request().url().startsWith(origin) ? route.continue() : route.abort());
+    await page.goto(`${origin}/admin/?submission=${id}`);
+    const edit = page.locator('[data-action="edit-submission"]').first();
+    await edit.waitFor({ timeout: 10000 });
+    await edit.click();
+    const button = page.locator('[data-action="extract-expense-documents"]');
+    await button.waitFor();
+    assert.match(await page.locator('.staff-ai-notice').innerText(), /OpenAI/);
+    const dialogs = [];
+    page.once('dialog', (dialog) => { dialogs.push(dialog.message()); dialog.dismiss(); });
+    await button.click();
+    await page.waitForTimeout(300);
+    assert.equal(dialogs.length, 1);
+    assert.match(dialogs[0], /OpenAI/);
+    assert.deepEqual(aiRequests, [], 'cancelled confirmation sends no documents');
+    await page.screenshot({ path: resolve(output, `expense-ai-notice-${width}.png`), fullPage: false });
     await page.close();
   }
   console.log('expense rows browser check passed:', output);

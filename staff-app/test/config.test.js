@@ -281,12 +281,26 @@ test("enabled Drive archival rejects incomplete or unsafe configuration without 
 test("finance recipients are centrally configured Workspace addresses; outsiders are refused", () => {
   const config = loadConfig(productionOverrides());
   assert.equal(config.financeNotificationEmail, "finance@noortetugi.ee");
-  assert.deepEqual([...config.financeCopyEmails.expense], ["egor.stepanov@noortetugi.ee", "mihhail.komarov@noortetugi.ee"]);
-  assert.deepEqual([...config.financeCopyEmails.invoice], ["egor.stepanov@noortetugi.ee"]);
-  assert.deepEqual([...config.financeCopyEmails.quotation], []);
+  // Owner decision 2026-12-04: the finance team (Egor Stepanov, Mihhail
+  // Komarov) receives internal copies of every financial document kind.
+  const team = ["egor.stepanov@noortetugi.ee", "mihhail.komarov@noortetugi.ee"];
+  for (const kind of ["expense", "invoice", "quotation"]) {
+    assert.deepEqual([...config.financeCopyEmails[kind]], team, kind);
+  }
   // The invoice creator is a login identity, not the shared finance mailbox.
   assert.equal(config.invoiceCreatorEmail, "egor.stepanov@noortetugi.ee");
-  assert.equal(config.expenseSubmitterConfirmation, false);
+  // Short submission confirmation is on by default.
+  assert.equal(config.expenseSubmitterConfirmation, true);
+  assert.equal(loadConfig(productionOverrides({ expenseSubmitterConfirmation: "false" })).expenseSubmitterConfirmation, false);
+  // One central variable changes the team list for all kinds at once.
+  const central = loadConfig(productionOverrides({ financeCopyEmails: "a.b@noortetugi.ee" }));
+  for (const kind of ["expense", "invoice", "quotation"]) {
+    assert.deepEqual([...central.financeCopyEmails[kind]], ["a.b@noortetugi.ee"], kind);
+  }
+  assert.throws(() => loadConfig(productionOverrides({ financeCopyEmails: "someone@gmail.com" })), /FINANCE_COPY_EMAILS/);
+  // Former login aliases are normalised to the current addresses.
+  assert.deepEqual([...loadConfig(productionOverrides({ financeCopyEmails: "egor@noortetugi.ee" })).financeCopyEmails.invoice],
+    ["egor.stepanov@noortetugi.ee"]);
 
   const custom = loadConfig(productionOverrides({ financeQuotationCopyEmails: "a.b@noortetugi.ee; c.d@noortetugi.ee",
     invoiceCreatorEmail: "c.d@noortetugi.ee", expenseSubmitterConfirmation: "true" }));

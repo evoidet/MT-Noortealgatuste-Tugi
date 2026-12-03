@@ -25,6 +25,7 @@ import {
 import { archiveFingerprint, createDriveArchiveService } from "./drive-archive.js";
 import { assertInvoiceAttachments, createMailService } from "./mail.js";
 import { createGitHubFilePublisher, createGitHubNewsPublisher } from "./github-news.js";
+import { deploymentSafetySummary } from "./deployment-safety.js";
 import { contentRoutes, PARTNERS_FILE, SITE_CONTENT_FILE } from "./content-routes.js";
 import { publishedArticlesForReconciliation } from "./news-reconciliation.js";
 import { safeOperationalError } from "./safe-errors.js";
@@ -456,6 +457,7 @@ function validationResponse(response, error) {
     "GITHUB_RATE_LIMITED",
     "GITHUB_CONFLICT",
     "GITHUB_PUBLISH_FAILED",
+    "GITHUB_PUBLISHING_DISABLED",
     "IDEMPOTENCY_KEY_CONFLICT"
   ]);
   if (!knownCodes.has(error.code)) return false;
@@ -1196,7 +1198,8 @@ export function createStaffApp({
       await database.assertSubmissionSchema();
       await database.assertReimbursementRecipientSchema?.();
       await database.assertInvoiceDriveArchiveSchema?.();
-      response.json({ ok: true, database: "ok" });
+      response.json({ ok: true, database: "ok",
+        ...(config.deploymentEnvironment === "preview" ? { deployment: deploymentSafetySummary(config) } : {}) });
     } catch {
       response.status(503).json({ ok: false, database: "unavailable" });
     }
@@ -1209,6 +1212,7 @@ export function createStaffApp({
       payload.permissions = permissionsForUser(request.user, permissionContext);
       payload.financialAccess = database.hasFinancialAccess ? await database.hasFinancialAccess(request.user.id) : false;
       payload.aiAvailable = ai.available;
+      payload.aiReceiptExtractionAvailable = Boolean(ai.available && config.aiReceiptExtractionEnabled);
       payload.documentTemplates = getDocumentTemplateAvailability();
       payload.reimbursementRecipients = availableReimbursementRecipients(request.user);
       const policy = await loadExpensePolicy();
@@ -2533,6 +2537,11 @@ export function createStaffApp({
     if (!submission || submission.type !== "expense" || submission.creatorId !== request.user.id ||
         !canReadSubmission(request.user, submission, permissionContext) || !["DRAFT", "NEEDS_CHANGES"].includes(submission.status)) {
       return response.status(404).json({ error: "NOT_FOUND" });
+    }
+    // Receipt images go to an external AI service: off unless enabled for this
+    // environment (AI_RECEIPT_EXTRACTION_ENABLED). Checked before any file is read.
+    if (!config.aiReceiptExtractionEnabled) {
+      return response.status(403).json({ error: "AI_RECEIPT_EXTRACTION_DISABLED" });
     }
     try {
       const attachments = (await database.listAttachments(submission.id))

@@ -1,4 +1,5 @@
-import { currentEmail } from "./staff-identities.js";
+import { currentEmail, financialMembers } from "./staff-identities.js";
+import { deploymentEnvironment as resolveDeploymentEnvironment } from "./deployment-safety.js";
 import { createHmac, randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -312,7 +313,19 @@ export function loadConfig(overrides = {}) {
   if (githubRepository && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(githubRepository)) {
     throw new Error("GITHUB_REPOSITORY must use the owner/repository format.");
   }
-  if (githubBranch !== "main") {
+  // Vercel Preview runs with NODE_ENV=production; VERCEL_ENV tells them apart.
+  const deploymentEnvironment = resolveDeploymentEnvironment(
+    overrides.deploymentEnvironment ?? process.env.VERCEL_ENV,
+    production
+  );
+  const preview = deploymentEnvironment === "preview";
+  if (!/^[A-Za-z0-9._/-]{1,100}$/.test(githubBranch)) {
+    throw new Error("GITHUB_BRANCH must be a valid branch name.");
+  }
+  // Production publishes straight to main. A Preview deployment never may:
+  // there GITHUB_BRANCH must name a separate preview branch, otherwise
+  // publishing stays disabled (see deployment-safety.js).
+  if (!preview && githubBranch !== "main") {
     throw new Error("GITHUB_BRANCH must be main for direct news publishing.");
   }
   const parsedGitHubApiUrl = absoluteHttpUrl(githubApiUrl, "GITHUB_API_URL", production);
@@ -333,13 +346,24 @@ export function loadConfig(overrides = {}) {
   // kind). Only Workspace addresses are accepted; user-entered addresses can
   // never reach these lists. Built-in defaults are the approved organisational
   // settings and only apply to the noortetugi.ee Workspace.
+  // Owner decision (2026-12-04): the finance team (staff-identities.js
+  // financialMembers: Egor Stepanov, Mihhail Komarov) receives internal copies
+  // of every financial document kind. FINANCE_COPY_EMAILS replaces the team
+  // list centrally; a per-kind variable is only an explicit exception.
+  const financeTeamCopies = financeCopyList(
+    overrides.financeCopyEmails ?? process.env.FINANCE_COPY_EMAILS,
+    financialMembers, "FINANCE_COPY_EMAILS", allowedGoogleDomain
+  );
+  const kindCopies = (value, name) => value === undefined || value === null
+    ? financeTeamCopies
+    : financeCopyList(value, [], name, allowedGoogleDomain);
   const financeCopyEmails = Object.freeze({
-    expense: financeCopyList(overrides.financeExpenseCopyEmails ?? process.env.FINANCE_EXPENSE_COPY_EMAILS,
-      ["egor.stepanov@noortetugi.ee", "mihhail.komarov@noortetugi.ee"], "FINANCE_EXPENSE_COPY_EMAILS", allowedGoogleDomain),
-    invoice: financeCopyList(overrides.financeInvoiceCopyEmails ?? process.env.FINANCE_INVOICE_COPY_EMAILS,
-      ["egor.stepanov@noortetugi.ee"], "FINANCE_INVOICE_COPY_EMAILS", allowedGoogleDomain),
-    quotation: financeCopyList(overrides.financeQuotationCopyEmails ?? process.env.FINANCE_QUOTATION_COPY_EMAILS,
-      [], "FINANCE_QUOTATION_COPY_EMAILS", allowedGoogleDomain)
+    expense: kindCopies(overrides.financeExpenseCopyEmails ?? process.env.FINANCE_EXPENSE_COPY_EMAILS,
+      "FINANCE_EXPENSE_COPY_EMAILS"),
+    invoice: kindCopies(overrides.financeInvoiceCopyEmails ?? process.env.FINANCE_INVOICE_COPY_EMAILS,
+      "FINANCE_INVOICE_COPY_EMAILS"),
+    quotation: kindCopies(overrides.financeQuotationCopyEmails ?? process.env.FINANCE_QUOTATION_COPY_EMAILS,
+      "FINANCE_QUOTATION_COPY_EMAILS")
   });
   // The person allowed to create legacy invoices is a login identity, not the
   // shared finance mailbox (nobody signs in as finance@).
@@ -347,9 +371,10 @@ export function loadConfig(overrides = {}) {
   const invoiceCreatorEmail = configuredInvoiceCreator
     ? currentEmail(workspaceEmail(configuredInvoiceCreator, "INVOICE_CREATOR_EMAIL", allowedGoogleDomain))
     : allowedGoogleDomain === "noortetugi.ee" ? "egor.stepanov@noortetugi.ee" : financeNotificationEmail;
+  // Owner decision (2026-12-04): submitters get a short receipt confirmation.
   const expenseSubmitterConfirmation = strictBoolean(
     overrides.expenseSubmitterConfirmation ?? process.env.EXPENSE_SUBMITTER_CONFIRMATION,
-    false,
+    true,
     "EXPENSE_SUBMITTER_CONFIRMATION"
   );
   const smtpHost = smtpHostname(overrides.smtpHost ?? process.env.STAFF_SMTP_HOST, production);
@@ -375,10 +400,33 @@ export function loadConfig(overrides = {}) {
     "STAFF_SMTP_REQUIRE_TLS"
   );
 
+  const previewDriveArchiveAllowed = strictBoolean(
+    overrides.previewDriveArchiveAllowed ?? process.env.PREVIEW_DRIVE_ARCHIVE_ALLOWED,
+    false,
+    "PREVIEW_DRIVE_ARCHIVE_ALLOWED"
+  );
+  // In Preview, Drive archival stays off unless the owner has pointed the
+  // Preview Drive variables at test folders and allowed it explicitly.
   const googleDriveArchiveEnabled = strictBoolean(
     overrides.googleDriveArchiveEnabled ?? process.env.GOOGLE_DRIVE_ARCHIVE_ENABLED,
     false,
     "GOOGLE_DRIVE_ARCHIVE_ENABLED"
+  ) && (!preview || previewDriveArchiveAllowed);
+  const previewDatabaseIsolated = strictBoolean(
+    overrides.previewDatabaseIsolated ?? process.env.PREVIEW_DATABASE_ISOLATED,
+    false,
+    "PREVIEW_DATABASE_ISOLATED"
+  );
+  const previewMailRedirectValue = String(overrides.previewMailRedirect ?? process.env.PREVIEW_MAIL_REDIRECT ?? "").trim();
+  const previewMailRedirect = previewMailRedirectValue
+    ? workspaceEmail(previewMailRedirectValue, "PREVIEW_MAIL_REDIRECT", allowedGoogleDomain)
+    : "";
+  // AI receipt reading sends receipt images to an external AI service. Off
+  // unless enabled per environment (owner decision 2026-12-04).
+  const aiReceiptExtractionEnabled = strictBoolean(
+    overrides.aiReceiptExtractionEnabled ?? process.env.AI_RECEIPT_EXTRACTION_ENABLED,
+    false,
+    "AI_RECEIPT_EXTRACTION_ENABLED"
   );
   const googleDriveRootFolderIdValue = overrides.googleDriveRootFolderId ??
     process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID ?? "";
@@ -461,6 +509,10 @@ export function loadConfig(overrides = {}) {
     appRoot,
     environment,
     production,
+    deploymentEnvironment,
+    previewDatabaseIsolated,
+    previewMailRedirect,
+    aiReceiptExtractionEnabled,
     port: integer(overrides.port ?? process.env.PORT, 3100, 1),
     trustProxy: strictInteger(
       overrides.trustProxy ?? process.env.STAFF_TRUST_PROXY,

@@ -261,6 +261,17 @@ test("financial lifecycle is private, numbered, durable, immutable and sends onl
     ),
   );
   assert.ok(docs.every(response => response.body.document.number === null));
+  // SECURITY: the official number is allocated only by the server; a client
+  // cannot set it on create or update (top level or inside data).
+  const forgedId = randomUUID();
+  const forged = await authorized("post", "").send({ id: forgedId, kind: "invoice", number: "NT-AR-2026-999999",
+    data: { ...data, number: "NT-AR-2026-999999" } }).expect(201);
+  assert.equal(forged.body.document.number, null);
+  assert.equal(forged.body.document.data.number, undefined);
+  const forgedPatch = await authorized("patch", `/${forgedId}`).send({ version: forged.body.document.version,
+    number: "NT-AR-2026-999998", data: { ...data, number: "NT-AR-2026-999998" } }).expect(200);
+  assert.equal(forgedPatch.body.document.number, null);
+  assert.equal((await db.getFinancialDocument(forgedId)).number, null);
   const id = ids[0];
   let doc = docs[0].body.document;
   await authorized("post", "").send({ id, kind: "quotation", data }).expect(409);

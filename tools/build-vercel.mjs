@@ -52,6 +52,13 @@ if (process.env.VERCEL_ENV === "production") {
   } else {
     console.log("Skipped news reconciliation check because NEWS_RECONCILIATION_CHECK=false.");
   }
+} else if (process.env.VERCEL_ENV === "preview" &&
+    process.env.PREVIEW_DATABASE_ISOLATED?.trim().toLowerCase() === "true" &&
+    process.env.PREVIEW_RUN_MIGRATIONS?.trim().toLowerCase() === "true") {
+  // Only the owner-confirmed, isolated Preview database is migrated, and only
+  // when explicitly requested. Production data is never touched from Preview.
+  await runNodeScript("staff-app/scripts/db-migrate.mjs");
+  await runNodeScript("staff-app/scripts/db-check.mjs");
 }
 
 if (outputDirectory !== expectedOutputDirectory || dirname(outputDirectory) !== projectRoot) {

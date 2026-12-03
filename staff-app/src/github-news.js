@@ -1,4 +1,5 @@
 import { legacyNewsSlugs } from "./news-reconciliation.js";
+import { githubPublishingAllowed } from "./deployment-safety.js";
 
 const NEWS_CONTENT_PATH = "published-news.json";
 const MAX_COMMIT_ATTEMPTS = 4;
@@ -12,6 +13,14 @@ export class GitHubNewsError extends Error {
     this.code = code;
     this.status = status;
     this.operation = "news_publish";
+  }
+}
+
+/** A Preview deployment must never commit to the production branch. */
+function assertPublishingAllowed(config) {
+  if (!githubPublishingAllowed(config)) {
+    throw new GitHubNewsError("GITHUB_PUBLISHING_DISABLED",
+      "Publishing to the production branch is disabled in a Preview deployment.", { status: 503 });
   }
 }
 
@@ -136,6 +145,7 @@ export function createGitHubNewsPublisher(config, {
   }
 
   async function publish(article, { preserveExisting = false } = {}) {
+    assertPublishingAllowed(config);
     // This snapshot only fills missing UUIDs. Repository edits always win over
     // stale database copies, including after a concurrent SHA retry.
     const published = await loadPublishedArticles();
@@ -172,6 +182,7 @@ export function createGitHubNewsPublisher(config, {
   // Unpublishing removes one article from the public catalogue. Removing an
   // article that is already absent is a successful no-op, so retries are safe.
   async function remove(submissionId, { title = "" } = {}) {
+    assertPublishingAllowed(config);
     for (let attempt = 1; attempt <= MAX_COMMIT_ATTEMPTS; attempt += 1) {
       const current = await readCatalogue();
       const items = current.items.filter((item) => item.submissionId !== submissionId);
@@ -229,6 +240,7 @@ export function createGitHubFilePublisher(config, path, { fetchImpl = globalThis
   }
 
   async function write(content, message) {
+    assertPublishingAllowed(config);
     for (let attempt = 1; attempt <= MAX_COMMIT_ATTEMPTS; attempt += 1) {
       const { response: current, payload: existing } = await request(`${contentUrl}?ref=${encodeURIComponent(branch)}`, { method: "GET" });
       if (!current.ok && current.status !== 404) {

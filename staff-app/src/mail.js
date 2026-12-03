@@ -1,4 +1,5 @@
 import PizZip from 'pizzip';
+import { previewMailTransport } from "./deployment-safety.js";
 import nodemailer from "nodemailer";
 import { DOCX_MIME, financialFileStem } from "./financial-docx.js";
 import { financeRecipientPolicy } from "./finance-recipients.js";
@@ -88,7 +89,7 @@ function expenseMessageId(submission, recipient) {
 export function createMailService(config, overrides = {}) {
   const configured = Boolean(config.smtpHost && config.mailFrom && config.financeNotificationEmail);
   const createTransport = overrides.createTransport ?? ((options) => nodemailer.createTransport(options));
-  const transport = overrides.transport ?? (configured
+  const baseTransport = overrides.transport ?? (configured
     ? createTransport({
         host: config.smtpHost,
         port: config.smtpPort,
@@ -104,6 +105,10 @@ export function createMailService(config, overrides = {}) {
         debug: false
       })
     : null);
+  // A Preview deployment never reaches real recipients (deployment-safety.js).
+  const transport = config.deploymentEnvironment === "preview" && baseTransport
+    ? previewMailTransport(baseTransport, { redirect: config.previewMailRedirect })
+    : baseTransport;
 
   const recipients = financeRecipientPolicy(config);
 
@@ -231,6 +236,7 @@ export function createMailService(config, overrides = {}) {
         disableUrlAccess: true,
         text: [
           `Teie kuluaruanne ${cleanLine(reportNumber)} on esitatud ja edastatud finantsmeeskonnale.`,
+          "Kinnitus tähendab ainult, et aruanne on kätte saadud. See ei tähenda, et aruanne on heaks kiidetud ega et hüvitis on välja makstud.",
           `Projekt: ${cleanLine(submission?.data?.project)}`,
           `Esitamise aeg: ${cleanLine(submission?.submittedAt || submission?.updatedAt)}`,
           "",
