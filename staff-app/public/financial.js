@@ -364,13 +364,13 @@ export async function mountFinancial(root, { kind = "" } = {}) {
       ${
         current.status === "READY"
           ? `<h3>Saada e-postiga</h3><form data-finance-form="send">${input("recipient", "Saaja e-post", current.data.email || (current.confirmation_delivery_status ? "" : settings.financeEmail), "email")}
-      <p>${current.confirmation_delivery_status ? "See vorm on dokumendi saatmiseks kliendile. Kinnitamise e-kirja kordussaatmine ei ole lubatud." : "Ainult asutusesiseseks saatmiseks sisestage finantsjuhi aadress."} Koopia: ${esc(settings.financeEmail)}.</p>
+      <p>${current.confirmation_delivery_status ? "See vorm on dokumendi saatmiseks kliendile. Kinnitamise e-kirja kordussaatmine ei ole lubatud." : "Ainult asutusesiseseks saatmiseks sisestage finantsjuhi aadress."} Finantsmeeskonna arhiivikoopia (kliendile nähtamatu): ${esc((settings.internalRecipients?.[current.kind] || [settings.financeEmail]).join(", "))}.</p>
       ${input("subject", "Teema", `${typeNames[current.kind]} ${current.number}`)}<label>Sõnum<textarea name="message" maxlength="10000">Tere!\n\nManuses on ${current.kind === "invoice" ? "arve" : "hinnapakkumine"} ${esc(current.number)}.\n\nLugupidamisega\nMTÜ Noortealgatuste Tugi</textarea></label>
       <p>${files.length > 1 ? "Manused" : "Manus"} · ${files.join(", ")}</p><label class="financial-choice"><input type="checkbox" name="confirmed" required> Kinnitan saaja, sõnumi ja ${files.length > 1 ? "manused" : "manuse"} ning soovin dokumendi saata.</label><button>Saada dokument</button></form>`
           : ""
       }
       ${["SENDING", "UNCERTAIN"].includes(current.status) ? "<p>Saatmise tulemus vajab administraatori kontrolli. Ärge looge kordussaatmist enne postkasti kontrollimist.</p>" : ""}
-      ${current.confirmation_delivery_status ? `<p role="status">${current.confirmation_delivery_status === "SENT" ? `Dokument on kinnitatud. E-posti teenus võttis ${fileNames} saatmiseks vastu aadressile ${esc(current.kind === 'invoice' ? settings.invoiceCopyEmail : settings.financeEmail)}.` : "Dokument on kinnitatud. E-kirja saatmine on pooleli või vajab kontrolli; ärge saatke uuesti enne postkasti kontrollimist."}</p>` : ""}<h3>Ajalugu</h3><ul>${result.history.map((h) => `<li>${esc(new Date(h.created_at).toLocaleString("et-EE"))} · ${esc(h.actor_name)} · ${esc({ CREATED: "Loodud", UPDATED: "Muudetud", FINALIZED: "Kinnitatud", CONFIRMATION_SENT: "Kinnitamise e-kiri saadetud", CONFIRMATION_UNCERTAIN: "Kinnitatud; e-kirja saatmine vajab kontrolli", SEND_STARTED: "Saatmine alustatud", SENT: "Saadetud", UNCERTAIN: "Saatmine vajab kontrolli" }[h.action] || h.action)}</li>`).join("")}</ul>`);
+      ${current.confirmation_delivery_status ? `<p role="status">${current.confirmation_delivery_status === "SENT" ? `Dokument on kinnitatud. E-posti teenus võttis ${fileNames} saatmiseks vastu aadressile ${esc((settings.internalRecipients?.[current.kind] || [settings.financeEmail]).join(", "))}.` : "Dokument on kinnitatud. E-kirja saatmine on pooleli või vajab kontrolli; ärge saatke uuesti enne postkasti kontrollimist."}</p>` : ""}<h3>Ajalugu</h3><ul>${result.history.map((h) => `<li>${esc(new Date(h.created_at).toLocaleString("et-EE"))} · ${esc(h.actor_name)} · ${esc({ CREATED: "Loodud", UPDATED: "Muudetud", FINALIZED: "Kinnitatud", CONFIRMATION_SENT: "Kinnitamise e-kiri saadetud", CONFIRMATION_UNCERTAIN: "Kinnitatud; e-kirja saatmine vajab kontrolli", SEND_STARTED: "Saatmine alustatud", SENT: "Saadetud", UNCERTAIN: "Saatmine vajab kontrolli" }[h.action] || h.action)}</li>`).join("")}</ul>`);
   }
   section.addEventListener("input", ({ target }) => {
     if (target.form?.dataset.financeForm !== "save" || ["showAllFields", "showAllDetails"].includes(target.name)) return;
@@ -471,7 +471,7 @@ export async function mountFinancial(root, { kind = "" } = {}) {
         }
         if (
           !window.confirm(
-            `Väljastada dokument summas ${money(current.data.totals.total)}? PDF- ja Wordi failid saadetakse aadressile ${current.kind === 'invoice' ? settings.invoiceCopyEmail : settings.financeEmail}. Väljastatud dokumendi sisu enam muuta ei saa.`,
+            `Väljastada dokument summas ${money(current.data.totals.total)}? PDF- ja Wordi failid saadetakse aadressile ${(settings.internalRecipients?.[current.kind] || [settings.financeEmail]).join(", ")}. Väljastatud dokumendi sisu enam muuta ei saa.`,
           )
         ) return;
         const result = await call(`/${current.id}/finalize`, {

@@ -8,6 +8,8 @@ test("expense package has one named folder, unchanged documents and forwarding i
     fileBase: "kuluaruanne_ka-test_maasikas_mari",
     reportNumber: "KA-TEST",
     submitterEmail: "mari@noortetugi.ee",
+    financeMailbox: "finance@noortetugi.ee",
+    copyEmails: ["egor.stepanov@noortetugi.ee", "mihhail.komarov@noortetugi.ee"],
     files: [
       { filename: "report.pdf", content: Buffer.from("pdf") },
       { filename: "ka-test_r01_maksekinnitus_lhv.pdf", content: Buffer.from("bank") }
@@ -24,4 +26,6 @@ test("expense package has one named folder, unchanged documents and forwarding i
   assert.match(guide, /mihhail\.komarov@noortetugi\.ee/);
   assert.match(guide, /pangast eksporditud PDF-i/);
   assert.match(expensePackageInstructions({ reportNumber: "KA-TEST" }), /DigiDoc4/);
+  // Without configuration no address is invented.
+  assert.doesNotMatch(expensePackageInstructions({ reportNumber: "KA-TEST" }), /@/);
 });

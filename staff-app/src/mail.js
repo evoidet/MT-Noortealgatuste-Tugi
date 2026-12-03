@@ -1,22 +1,9 @@
 import PizZip from 'pizzip';
 import nodemailer from "nodemailer";
 import { DOCX_MIME, financialFileStem } from "./financial-docx.js";
-export const INVOICE_COPY_EMAIL = 'egor.stepanov@noortetugi.ee';
-export const EXPENSE_COPY_EMAILS = Object.freeze([
-  "egor.stepanov@noortetugi.ee",
-  "mihhail.komarov@noortetugi.ee"
-]);
+import { financeRecipientPolicy } from "./finance-recipients.js";
 
-function uniqueMailboxes(values, excluded = []) {
-  const blocked = new Set(excluded.map((value) => String(value || "").trim().toLowerCase()));
-  const result = [];
-  for (const value of values) {
-    const email = String(value || "").trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || blocked.has(email) || result.includes(email)) continue;
-    result.push(email);
-  }
-  return result;
-}
+const isEmail = (value) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(String(value || "").trim());
 
 function cleanHeader(value, fallback = "") {
   return String(value ?? fallback)
@@ -118,33 +105,58 @@ export function createMailService(config, overrides = {}) {
       })
     : null);
 
+  const recipients = financeRecipientPolicy(config);
+
+  /**
+   * Sends a generated invoice/quotation.
+   * - audience "internal" (default; also invoiceCopy): finance mailbox + the
+   *   configured copies for the kind. `recipient` from the caller is ignored.
+   * - audience "customer": the explicitly confirmed customer address; the
+   *   internal archive copy is a blind copy, so customers never see internal
+   *   addresses.
+   */
+  async function sendFinancialDocument({ recipient, subject, message, number = '', pdf = null, docx = null, filename = '',
+    deliveryId, invoiceCopy = false, invoice = invoiceCopy, kind = invoice ? 'invoice' : 'quotation',
+    audience = invoiceCopy ? 'internal' : undefined }) {
+    if (!transport || !config.mailFrom || !recipients.mailbox) throw mailUnavailableError();
+    if (invoice) assertInvoiceAttachments(pdf, docx);
+    const target = audience ?? (recipients.isAuthorised(recipient) ? 'internal' : 'customer');
+    let envelope;
+    if (target === 'internal') {
+      const internal = recipients.internal(kind);
+      recipients.assertAuthorised([internal.to, internal.cc]);
+      envelope = { to: internal.to, cc: internal.cc.length ? internal.cc : undefined };
+    } else {
+      if (!isEmail(recipient)) throw Object.assign(new Error('Invalid customer recipient.'), { code: 'MAIL_RECIPIENT_INVALID', status: 422 });
+      const customer = String(recipient).trim();
+      const bcc = recipients.internalList(kind).filter((email) => email !== customer.toLowerCase());
+      envelope = { to: customer, bcc: bcc.length ? bcc : undefined };
+    }
+    const stem = financialFileStem(number);
+    const attachments = [];
+    const pdfAttachment = pdf && { filename: `${stem}.pdf`, content: pdf, contentType: 'application/pdf' };
+    if (invoice && pdfAttachment) attachments.push(pdfAttachment);
+    if (docx) attachments.push({ filename: invoice ? `${stem}.docx` : filename, content: docx, contentType: DOCX_MIME });
+    if (!invoice && pdfAttachment) attachments.push(pdfAttachment);
+    return transport.sendMail({
+      from: config.mailFrom, ...envelope,
+      replyTo: recipients.mailbox,
+      messageId: `<finance-${deliveryId}@noortetugi.ee>`,
+      subject: cleanHeader(subject), text: message,
+      disableFileAccess: true, disableUrlAccess: true,
+      attachments: normalizedAttachments(attachments)
+    });
+  }
+
   return Object.freeze({
-    financeEmail: config.financeNotificationEmail,
-    available: Boolean(transport && config.mailFrom && config.financeNotificationEmail),
+    financeEmail: recipients.mailbox,
+    recipients,
+    available: Boolean(transport && config.mailFrom && recipients.mailbox),
+    sendFinancialDocument,
 
-    async sendFinancialDocument({ recipient, subject, message, number = '', pdf = null, docx = null, filename = '', deliveryId, invoiceCopy = false, invoice = invoiceCopy }) {
-      if (!transport || !config.mailFrom) throw mailUnavailableError();
-      if (invoiceCopy) recipient = INVOICE_COPY_EMAIL;
-      if (invoice) assertInvoiceAttachments(pdf, docx);
-      const stem = financialFileStem(number);
-      const attachments = [];
-      const pdfAttachment = pdf && { filename: `${stem}.pdf`, content: pdf, contentType: 'application/pdf' };
-      if (invoice && pdfAttachment) attachments.push(pdfAttachment);
-      if (docx) attachments.push({ filename: invoice ? `${stem}.docx` : filename, content: docx, contentType: DOCX_MIME });
-      if (!invoice && pdfAttachment) attachments.push(pdfAttachment);
-      return transport.sendMail({
-        from: config.mailFrom, to: recipient,
-        cc: invoiceCopy || recipient.toLowerCase() === config.financeNotificationEmail?.toLowerCase() ? undefined : config.financeNotificationEmail,
-        replyTo: config.financeNotificationEmail,
-        messageId: `<finance-${deliveryId}@noortetugi.ee>`,
-        subject: cleanHeader(subject), text: message,
-        disableFileAccess: true, disableUrlAccess: true,
-        attachments: normalizedAttachments(attachments)
-      });
-    },
-
+    /** Internal notification with the full expense package (sensitive). */
     async sendExpenseSubmitted({ submission, reviewUrl, attachments }) {
-      if (!transport || !config.mailFrom || !config.financeNotificationEmail) {
+      if (!transport || !config.mailFrom || !recipients.mailbox) {
         throw mailUnavailableError();
       }
 
@@ -160,20 +172,20 @@ export function createMailService(config, overrides = {}) {
       const subject = `Uus kuluaruanne — ${submitter} — ${project}`;
       const submittedAt = cleanLine(submission?.submittedAt || submission?.updatedAt);
       const mailAttachments = normalizedAttachments(attachments);
-      const copies = uniqueMailboxes([
-        data.email,
-        submission?.creatorEmail,
-        ...EXPENSE_COPY_EMAILS
-      ], [config.financeNotificationEmail]);
+      // Recipients come only from the central finance configuration. Form data
+      // (data.email) and the submitter never receive this message.
+      const envelope = recipients.internal("expense");
+      recipients.assertAuthorised([envelope.to, envelope.cc]);
+      const creatorEmail = String(submission?.creatorEmail || "").trim().toLowerCase();
 
       return transport.sendMail({
         from: config.mailFrom,
-        to: config.financeNotificationEmail,
-        cc: copies.length ? copies : undefined,
-        replyTo: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(data.email || "").trim())
-          ? String(data.email).trim().toLowerCase()
-          : submission?.creatorEmail,
-        messageId: expenseMessageId(submission, config.financeNotificationEmail),
+        to: envelope.to,
+        cc: envelope.cc.length ? envelope.cc : undefined,
+        // Replies go to the authenticated Workspace account, never to an
+        // address typed into the form.
+        replyTo: isEmail(creatorEmail) ? creatorEmail : recipients.mailbox,
+        messageId: expenseMessageId(submission, recipients.mailbox),
         subject,
         disableFileAccess: true,
         disableUrlAccess: true,
@@ -190,13 +202,42 @@ export function createMailService(config, overrides = {}) {
           `Turvaline kontrollimise link: ${cleanLine(reviewUrl)}`,
           "",
           "Komplekt on lisatud ZIP-arhiivina. Arhiivis on aruanne, kuludokumendid, maksekinnitused ja allkirjastamise juhend.",
-          "Kui allkirjastatud konteinerit veel ei lisatud, avage arhiiv, allkirjastage .asice DigiDoc4-s ning saatke see aadressile finance@noortetugi.ee.",
-          "Koopia: egor.stepanov@noortetugi.ee ja mihhail.komarov@noortetugi.ee.",
+          `Kui allkirjastatud konteinerit veel ei lisatud, avage arhiiv, allkirjastage .asice DigiDoc4-s ning saatke see aadressile ${recipients.mailbox}.`,
+          ...(envelope.cc.length ? [`Koopia: ${envelope.cc.join(", ")}.`] : []),
           "",
           "Link nõuab Google Workspace'i sisselogimist ja finants- või administraatoriõigust.",
           `Manuseid: ${mailAttachments.length}`
         ].join("\n"),
         attachments: mailAttachments
+      });
+    },
+
+    /**
+     * Optional short confirmation to the signed-in submitter. Text only: no
+     * attachments, no bank details, no amounts. The address is the
+     * authenticated Workspace account, never form data.
+     */
+    async sendExpenseConfirmation({ submission, reportNumber, reviewUrl }) {
+      if (!transport || !config.mailFrom) throw mailUnavailableError();
+      const to = String(submission?.creatorEmail || "").trim().toLowerCase();
+      if (!isEmail(to)) throw Object.assign(new Error("Submitter address is missing."), { code: "MAIL_RECIPIENT_INVALID" });
+      return transport.sendMail({
+        from: config.mailFrom,
+        to,
+        replyTo: recipients.mailbox,
+        messageId: `<expense-confirmation-${String(submission?.id || "x").replace(/[^a-z0-9-]/gi, "-").slice(0, 80)}-r${Number(submission?.revision) || 0}@noortetugi.ee>`,
+        subject: cleanHeader(`Kuluaruanne ${reportNumber} on esitatud`),
+        disableFileAccess: true,
+        disableUrlAccess: true,
+        text: [
+          `Teie kuluaruanne ${cleanLine(reportNumber)} on esitatud ja edastatud finantsmeeskonnale.`,
+          `Projekt: ${cleanLine(submission?.data?.project)}`,
+          `Esitamise aeg: ${cleanLine(submission?.submittedAt || submission?.updatedAt)}`,
+          "",
+          `Aruande olekut näete töökeskkonnas: ${cleanLine(reviewUrl)}`,
+          "",
+          "See on automaatne kinnitus. Dokumente ega pangaandmeid selles kirjas ei saadeta."
+        ].join("\n")
       });
     }
   });
@@ -207,6 +248,5 @@ export const __mailTestUtils = Object.freeze({
   cleanLine,
   expenseMessageId,
   formatAmount,
-  normalizedAttachments,
-  uniqueMailboxes
+  normalizedAttachments
 });

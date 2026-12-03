@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { assertInvoiceAttachments, INVOICE_COPY_EMAIL } from './mail.js';
+import { assertInvoiceAttachments } from './mail.js';
+import { acceptedByAll, financeRecipientPolicy } from './finance-recipients.js';
 import { safeOperationalError } from './safe-errors.js';
 import { money } from '../public/financial-values.js';
 
@@ -12,11 +13,13 @@ export function invoiceSnapshotKey(doc) {
   return createHash('sha256').update(JSON.stringify([doc.number, doc.data, snapshot, doc.correction_of])).digest('hex');
 }
 
-export function createInvoiceNotifier({ database, mailService, logger = console }) {
+export function createInvoiceNotifier({ database, mailService, logger = console,
+  recipients = mailService.recipients ?? financeRecipientPolicy({ financeNotificationEmail: mailService.financeEmail }) }) {
   return async function notify(doc, { pdf, docx }, actor, legacy = false) {
     const log = (event, error) => logger.error(event, safeOperationalError(error, 'INVOICE_EMAIL_UNCERTAIN'));
     const notification = {
-      recipient: INVOICE_COPY_EMAIL, subject: `Arve koopia – ${doc.number}`,
+      // Internal copy: finance mailbox + configured invoice copies (central policy).
+      recipient: recipients.mailbox, subject: `Arve koopia – ${doc.number}`,
       message: `Arve: ${doc.number}\nTellija: ${doc.data.customer}\nKogusumma: ${money(doc.data.totals.total)}\nArve PDF- ja Wordi failid on manuses.`,
       snapshotKey: invoiceSnapshotKey(doc),
     };
@@ -27,7 +30,7 @@ export function createInvoiceNotifier({ database, mailService, logger = console 
       let accepted = false;
       try {
         const result = await mailService.sendFinancialDocument({ ...notification, number: doc.number, pdf, docx, deliveryId, invoiceCopy: true });
-        accepted = (result.accepted || []).some(v => String(v).toLowerCase() === INVOICE_COPY_EMAIL);
+        accepted = acceptedByAll(result, recipients.internalList('invoice'));
         if (!accepted) log('invoice_copy_email_unaccepted', null);
       } catch (error) { log('invoice_copy_email_failed', error); }
       await database.finishInvoiceDownload({ deliveryId, accepted });

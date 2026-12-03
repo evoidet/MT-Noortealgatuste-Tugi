@@ -89,6 +89,20 @@ function workspaceEmail(value, name, domain) {
   return normalized;
 }
 
+/** Comma/semicolon separated Workspace addresses; built-in defaults only for noortetugi.ee. */
+function financeCopyList(value, defaults, name, domain) {
+  const source = Array.isArray(value) ? value
+    : value === undefined || value === null ? (domain === "noortetugi.ee" ? defaults : [])
+      : String(value).split(/[,;\s]+/);
+  const result = [];
+  for (const entry of source) {
+    if (!String(entry ?? "").trim()) continue;
+    const email = currentEmail(workspaceEmail(entry, name, domain));
+    if (!result.includes(email)) result.push(email);
+  }
+  return Object.freeze(result);
+}
+
 function driveFolderId(value, name) {
   const normalized = String(value ?? "").trim();
   if (!/^[A-Za-z0-9_-]{10,200}$/.test(normalized)) {
@@ -311,10 +325,33 @@ export function loadConfig(overrides = {}) {
 
   const configuredFinanceEmail = overrides.financeNotificationEmail ?? process.env.FINANCE_NOTIFICATION_EMAIL ?? "";
   const financeNotificationEmail = currentEmail(workspaceEmail(
-    requiredInProduction("FINANCE_NOTIFICATION_EMAIL", configuredFinanceEmail, production) || "egor.stepanov@noortetugi.ee",
+    requiredInProduction("FINANCE_NOTIFICATION_EMAIL", configuredFinanceEmail, production) || "finance@noortetugi.ee",
     "FINANCE_NOTIFICATION_EMAIL",
     allowedGoogleDomain
   ));
+  // Internal copies of financial documents (one central list per document
+  // kind). Only Workspace addresses are accepted; user-entered addresses can
+  // never reach these lists. Built-in defaults are the approved organisational
+  // settings and only apply to the noortetugi.ee Workspace.
+  const financeCopyEmails = Object.freeze({
+    expense: financeCopyList(overrides.financeExpenseCopyEmails ?? process.env.FINANCE_EXPENSE_COPY_EMAILS,
+      ["egor.stepanov@noortetugi.ee", "mihhail.komarov@noortetugi.ee"], "FINANCE_EXPENSE_COPY_EMAILS", allowedGoogleDomain),
+    invoice: financeCopyList(overrides.financeInvoiceCopyEmails ?? process.env.FINANCE_INVOICE_COPY_EMAILS,
+      ["egor.stepanov@noortetugi.ee"], "FINANCE_INVOICE_COPY_EMAILS", allowedGoogleDomain),
+    quotation: financeCopyList(overrides.financeQuotationCopyEmails ?? process.env.FINANCE_QUOTATION_COPY_EMAILS,
+      [], "FINANCE_QUOTATION_COPY_EMAILS", allowedGoogleDomain)
+  });
+  // The person allowed to create legacy invoices is a login identity, not the
+  // shared finance mailbox (nobody signs in as finance@).
+  const configuredInvoiceCreator = overrides.invoiceCreatorEmail ?? process.env.INVOICE_CREATOR_EMAIL ?? "";
+  const invoiceCreatorEmail = configuredInvoiceCreator
+    ? currentEmail(workspaceEmail(configuredInvoiceCreator, "INVOICE_CREATOR_EMAIL", allowedGoogleDomain))
+    : allowedGoogleDomain === "noortetugi.ee" ? "egor.stepanov@noortetugi.ee" : financeNotificationEmail;
+  const expenseSubmitterConfirmation = strictBoolean(
+    overrides.expenseSubmitterConfirmation ?? process.env.EXPENSE_SUBMITTER_CONFIRMATION,
+    false,
+    "EXPENSE_SUBMITTER_CONFIRMATION"
+  );
   const smtpHost = smtpHostname(overrides.smtpHost ?? process.env.STAFF_SMTP_HOST, production);
   const configuredMailFrom = overrides.mailFrom ?? process.env.STAFF_MAIL_FROM ?? "";
   const mailFromValue = requiredInProduction("STAFF_MAIL_FROM", configuredMailFrom, production) ||
@@ -471,9 +508,9 @@ export function loadConfig(overrides = {}) {
       "STAFF_ENABLE_DEV_AUTH"
     ),
     financeNotificationEmail,
-    // Invoice creation follows the already configured Egor/finance identity.
-    // Keeping one source of truth avoids a second identity environment variable.
-    invoiceCreatorEmail: financeNotificationEmail,
+    financeCopyEmails,
+    invoiceCreatorEmail,
+    expenseSubmitterConfirmation,
     smtpHost,
     smtpPort,
     smtpSecure,

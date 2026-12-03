@@ -277,3 +277,24 @@ test("enabled Drive archival rejects incomplete or unsafe configuration without 
     })), (error) => !error.message.includes(marker));
   }
 });
+
+test("finance recipients are centrally configured Workspace addresses; outsiders are refused", () => {
+  const config = loadConfig(productionOverrides());
+  assert.equal(config.financeNotificationEmail, "finance@noortetugi.ee");
+  assert.deepEqual([...config.financeCopyEmails.expense], ["egor.stepanov@noortetugi.ee", "mihhail.komarov@noortetugi.ee"]);
+  assert.deepEqual([...config.financeCopyEmails.invoice], ["egor.stepanov@noortetugi.ee"]);
+  assert.deepEqual([...config.financeCopyEmails.quotation], []);
+  // The invoice creator is a login identity, not the shared finance mailbox.
+  assert.equal(config.invoiceCreatorEmail, "egor.stepanov@noortetugi.ee");
+  assert.equal(config.expenseSubmitterConfirmation, false);
+
+  const custom = loadConfig(productionOverrides({ financeQuotationCopyEmails: "a.b@noortetugi.ee; c.d@noortetugi.ee",
+    invoiceCreatorEmail: "c.d@noortetugi.ee", expenseSubmitterConfirmation: "true" }));
+  assert.deepEqual([...custom.financeCopyEmails.quotation], ["a.b@noortetugi.ee", "c.d@noortetugi.ee"]);
+  assert.equal(custom.invoiceCreatorEmail, "c.d@noortetugi.ee");
+  assert.equal(custom.expenseSubmitterConfirmation, true);
+  for (const outsider of ["someone@gmail.com", "finance@noortetugi.ee.evil.test"]) {
+    assert.throws(() => loadConfig(productionOverrides({ financeExpenseCopyEmails: outsider })), /FINANCE_EXPENSE_COPY_EMAILS/);
+  }
+  assert.throws(() => loadConfig(productionOverrides({ financeNotificationEmail: "finance@gmail.com" })), /FINANCE_NOTIFICATION_EMAIL/);
+});

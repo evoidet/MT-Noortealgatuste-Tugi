@@ -3,7 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import { createInvoiceNotifier, invoiceSnapshotKey as snapshotKey } from './invoice-notifications.js';
 import { waitUntil } from '@vercel/functions';
-import { assertInvoiceAttachments, INVOICE_COPY_EMAIL } from './mail.js';
+import { assertInvoiceAttachments } from './mail.js';
+import { acceptedByAll, financeRecipientPolicy } from './finance-recipients.js';
 import { safeOperationalError } from './safe-errors.js';
 import { generateFinancialDocx, financialFilename, financialFileStem, DOCX_MIME } from './financial-docx.js';
 import { money } from '../public/financial-values.js';
@@ -26,6 +27,7 @@ export function financialRoutes({
   database,
   auth,
   mailService,
+  recipients: recipientPolicy = undefined,
   limiter,
   issuer = financialIssuer,
   background = waitUntil,
@@ -33,6 +35,8 @@ export function financialRoutes({
 }) {
   const router = Router();
   const financeEmail = mailService.financeEmail;
+  // Central recipient policy (finance mailbox + configured copies per kind).
+  const recipients = recipientPolicy ?? mailService.recipients ?? financeRecipientPolicy({ financeNotificationEmail: financeEmail });
   // Authentication and CSRF reuse the existing middleware, authorization is checked for EVERY route.
   router.use(auth.requireSession, async (req, res, next) => {
     try {
@@ -136,7 +140,6 @@ export function financialRoutes({
     const stored = await render(record);
     return { record, stored, buffer: stored[format] };
   }
-  const acceptedBy = (result, recipient) => (result.accepted || []).some(v => String(v).toLowerCase() === recipient.toLowerCase());
   function logFailure(event, error) {
     logger.error(event, safeOperationalError(error, 'INVOICE_EMAIL_UNCERTAIN'));
   }
@@ -152,8 +155,9 @@ export function financialRoutes({
       res.json({
         ...await settings(),
         issuer: issuer(),
-        financeEmail,
-        invoiceCopyEmail: INVOICE_COPY_EMAIL,
+        financeEmail: recipients.mailbox,
+        // Internal recipients of confirmation copies, per document kind.
+        internalRecipients: { invoice: recipients.internalList('invoice'), quotation: recipients.internalList('quotation') },
         canManageSettings: req.user.role === "admin",
       }),
     ),
@@ -289,7 +293,9 @@ export function financialRoutes({
       // Check the layout before entering the transaction or allocating a number.
       const checked = await render(displayRecord(doc, correction, referencePolicy));
       const invoice = doc.kind === "invoice";
-      const recipient = invoice ? INVOICE_COPY_EMAIL : financeEmail;
+      const kind = invoice ? 'invoice' : 'quotation';
+      const recipient = recipients.mailbox;
+      const internalList = recipients.internalList(kind);
       const title = invoice ? "arve" : "hinnapakkumine";
       const issuance = { delivery: null };
       let document = await database.finalizeFinancialDocument({
@@ -310,7 +316,7 @@ export function financialRoutes({
                 `Kinnitamise aeg: ${new Date().toLocaleString("et-EE", { timeZone: "Europe/Tallinn" })}`,
                 `Kinnitaja: ${req.user.name}`, "", "Kinnitatud dokumendi PDF- ja Wordi failid on manuses."].join("\n"),
             };
-            issuance.delivery = { ...confirmation, number: record.number, pdf, docx, filename: financialFilename(record), invoiceCopy: invoice };
+            issuance.delivery = { ...confirmation, number: record.number, pdf, docx, filename: financialFilename(record), invoice, kind, audience: 'internal' };
             return { docx, pdf, data: record.data, confirmation };
           },
       });
@@ -321,7 +327,7 @@ export function financialRoutes({
       let accepted = false;
       try {
         const result = await mailService.sendFinancialDocument(delivery);
-        accepted = acceptedBy(result, recipient);
+        accepted = acceptedByAll(result, internalList);
         if (!accepted) logFailure('financial_confirmation_email_unaccepted', null);
       } catch (error) { logFailure('financial_confirmation_email_failed', error); }
       let warning = accepted ? '' : 'Dokument on kinnitatud, kuid e-kirja saatmine ebaõnnestus või vajab kontrolli. Ärge saatke uuesti enne postkasti kontrollimist.';
@@ -339,7 +345,8 @@ export function financialRoutes({
     route(async (req, res) => {
       const message = deliverySchema.parse(req.body);
       const doc = await get(req.params.id);
-      if (doc.confirmation_delivery_status && message.recipient.toLowerCase() === (doc.kind === 'invoice' ? INVOICE_COPY_EMAIL : financeEmail)?.toLowerCase())
+      // Internal copies are sent once at confirmation; the send form is for customers.
+      if (doc.confirmation_delivery_status && recipients.isAuthorised(message.recipient))
         return res.status(409).json({ error: 'Kinnitamise e-kiri on juba töödeldud. Kordussaatmine pole lubatud.' });
       if (!mailService.available)
         return res
@@ -363,20 +370,14 @@ export function financialRoutes({
           pdf: attachments?.pdf ?? row.pdf,
           docx: attachments?.docx ?? row.docx,
           invoice,
+          kind: invoice ? 'invoice' : 'quotation',
           filename: financialFilename(row),
           deliveryId,
         });
-        const recipients = [
-          ...new Set([
-            message.recipient.toLowerCase(),
-            financeEmail?.toLowerCase(),
-          ]),
-        ];
-        accepted = recipients.every((email) =>
-          (result.accepted || []).some(
-            (v) => String(v).toLowerCase() === email,
-          ),
-        );
+        // The customer plus the blind internal archive copy must be accepted.
+        const internalList = recipients.internalList(invoice ? 'invoice' : 'quotation');
+        const expected = recipients.isAuthorised(message.recipient) ? internalList : [message.recipient, ...internalList];
+        accepted = acceptedByAll(result, expected);
       } catch {
         /* SMTP outcomes can be ambiguous: never automatically retry a financial email. */
       }

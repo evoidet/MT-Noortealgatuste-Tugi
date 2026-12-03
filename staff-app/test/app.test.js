@@ -871,7 +871,8 @@ test("expense submission reaches a mocked Nodemailer transport with safe Gmail o
     smtpPassword,
     mailConnectionTimeoutMs: 5_000,
     mailFrom: "MTÜ Noortealgatuste Tugi <staff@noortetugi.ee>",
-    financeNotificationEmail: "finance@noortetugi.ee"
+    financeNotificationEmail: "finance@noortetugi.ee",
+    financeCopyEmails: { expense: ["egor.stepanov@noortetugi.ee", "mihhail.komarov@noortetugi.ee"] }
   }, {
     createTransport(options) {
       transportOptions = options;
@@ -917,8 +918,8 @@ test("expense submission reaches a mocked Nodemailer transport with safe Gmail o
   assert.equal(messages[0].to, "finance@noortetugi.ee");
   assert.equal(messages[0].attachments.length, 1);
   assert.equal(messages[0].attachments[0].contentType, "application/zip");
+  // SECURITY: only the configured internal copies; the applicant is not copied.
   assert.deepEqual(messages[0].cc, [
-    "mari@noortetugi.ee",
     "egor.stepanov@noortetugi.ee",
     "mihhail.komarov@noortetugi.ee"
   ]);
