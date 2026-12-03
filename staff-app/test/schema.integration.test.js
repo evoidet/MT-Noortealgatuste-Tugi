@@ -25,7 +25,7 @@ function mailedFiles(message) {
 test("data repair is ordered between immutable migrations 002 and 003", async () => {
   const migrations = await loadMigrations();
   assert.deepEqual(migrations.map((migration) => migration.version),
-    ["001", "002", "002a", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016", "017"]);
+    ["001", "002", "002a", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016", "017", "018"]);
 });
 
 async function fixture(t, versions = ["001", "002", "002a", "003", "004", "005", "006", "007", "008", "009", "010", "011"]) {
@@ -1054,4 +1054,33 @@ test("payment is recorded once by finance for an approved report, never by its a
     assert.equal(financeView.payment.bankReference, "LHV-SYNTH-001");
     assert.equal(financeView.status, "APPROVED", "payment does not rewrite the approval status");
   }
+});
+
+test("migration 018 guarantees unique KA report numbers and leaves existing records unchanged", async (t) => {
+  const { engine, database, user } = await fixture(t, (await loadMigrations()).map((migration) => migration.version));
+  const first = await database.createSubmission({ type: "expense", creatorId: user.id, data: {} });
+  const second = await database.createSubmission({ type: "expense", creatorId: user.id, data: {} });
+  assert.notEqual(first.id.slice(0, 8), second.id.slice(0, 8));
+  // A different id with the same first 8 characters would produce the same KA number.
+  const clash = `${first.id.slice(0, 8)}-0000-4000-8000-000000000000`;
+  const insert = (id, type) => engine.query(`INSERT INTO submissions (id, type, creator_id, status, data_json, revision_no,
+    created_at, updated_at) VALUES ($1, $2, $3, 'DRAFT', '{}'::jsonb, 1, NOW(), NOW())`, [id, type, user.id]);
+  await assert.rejects(insert(clash, "expense"), /submissions_expense_report_number_key/);
+  // Other submission types are not affected by the expense number index.
+  await insert(clash, "news");
+  assert.equal((await database.getSubmission(first.id)).id, first.id);
+});
+
+test("migration 018 tolerates historical duplicate KA numbers without changing them", async (t) => {
+  const all = (await loadMigrations()).map((migration) => migration.version);
+  const { engine, user } = await fixture(t, all.filter((version) => version !== "018"));
+  for (const id of ["abcdef12-0000-4000-8000-000000000001", "abcdef12-0000-4000-8000-000000000002"]) {
+    await engine.query(`INSERT INTO submissions (id, type, creator_id, status, data_json, revision_no,
+      created_at, updated_at) VALUES ($1, 'expense', $2, 'SUBMITTED', '{}'::jsonb, 1, NOW(), NOW())`, [id, user.id]);
+  }
+  const migration = (await loadMigrations()).find((entry) => entry.version === "018");
+  await engine.exec(migration.sql);
+  const index = await engine.query("SELECT 1 FROM pg_indexes WHERE indexname = 'submissions_expense_report_number_key'");
+  assert.equal(index.rows.length, 0, "index is skipped instead of failing the deployment");
+  assert.equal((await engine.query("SELECT count(*)::int AS n FROM submissions WHERE id LIKE 'abcdef12%'")).rows[0].n, 2);
 });

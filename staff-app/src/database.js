@@ -523,10 +523,29 @@ export function openDatabase(storageDatabaseUrl, options = {}) {
           code: "INVALID_IDEMPOTENCY_KEY", status: 400
         });
       }
-      const id = idempotencyKey?.toLowerCase() ?? randomUUID();
-      const revisionId = randomUUID();
       const serialized = JSON.stringify(data ?? {});
+      // Expense report numbers are KA-<first 8 characters of the id>. A new
+      // expense id must not reuse an existing prefix; migration 018 enforces
+      // this with a unique index, and a rare collision is retried with a new id.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await insertSubmission(idempotencyKey?.toLowerCase() ?? randomUUID());
+        } catch (error) {
+          const collision = type === "expense" && !idempotencyKey && attempt < 5 &&
+            (error?.code === "EXPENSE_NUMBER_TAKEN" ||
+              (error?.code === "23505" && /expense_report_number/.test(String(error?.constraint || error?.message))));
+          if (!collision) throw error;
+        }
+      }
+
+      async function insertSubmission(id) {
+      const revisionId = randomUUID();
       return transaction(async (client) => {
+        if (type === "expense") {
+          const taken = await client.query(
+            "SELECT 1 FROM submissions WHERE type = 'expense' AND lower(left(id, 8)) = lower(left($1, 8)) LIMIT 1", [id]);
+          if (taken.rows.length) throw Object.assign(new Error("Expense report number prefix is taken."), { code: "EXPENSE_NUMBER_TAKEN" });
+        }
         // News does not depend on finance-only schema additions. Keep those
         // nullable recipient columns scoped to expense writes.
         const recipientColumns = type === "expense"
@@ -560,6 +579,7 @@ export function openDatabase(storageDatabaseUrl, options = {}) {
         `, [revisionId, id, serialized, creatorId]);
         return getSubmissionWith(client, id);
       });
+      }
     },
 
     async getSubmission(id) {
