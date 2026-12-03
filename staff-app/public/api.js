@@ -181,6 +181,14 @@ export const api = {
     });
   },
 
+  unpublishSubmission(id) {
+    return request(`/submissions/${encodeURIComponent(id)}/unpublish`, { method: "POST", json: {} });
+  },
+
+  deleteSubmission(id) {
+    return request(`/submissions/${encodeURIComponent(id)}`, { method: "DELETE", json: {} });
+  },
+
   submitSubmission(id) {
     return request(`/submissions/${encodeURIComponent(id)}/submit`, {
       method: "POST",

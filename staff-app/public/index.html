@@ -104,10 +104,6 @@
         <div class="staff-layout">
           <aside class="staff-sidebar" aria-label="" data-i18n-aria-label="staff.navigation.label">
             <nav class="staff-sidebar-nav">
-              <button class="staff-nav-button" type="button" data-action="navigate" data-view="financial" data-financial-access hidden><span aria-hidden="true">▤</span><span>DOKUMENDID</span></button>
-              <button class="staff-nav-button" type="button" data-action="navigate" data-view="financial" data-type="invoice" data-financial-access hidden><span aria-hidden="true">€</span><span>Arved</span></button>
-              <button class="staff-nav-button" type="button" data-action="navigate" data-view="financial" data-type="quotation" data-financial-access hidden><span aria-hidden="true">▤</span><span>Hinnapakkumised</span></button>
-              <button class="staff-nav-button" type="button" data-action="navigate" data-view="resignation"><span aria-hidden="true">↗</span><span>Lahkumisavaldus</span></button>
               <button class="staff-nav-button is-active" type="button" data-action="navigate" data-view="home">
                 <span aria-hidden="true">⌂</span>
                 <span data-i18n="staff.navigation.home"></span>
@@ -116,23 +112,45 @@
                 <span aria-hidden="true">▤</span>
                 <span data-i18n="staff.navigation.mine"></span>
               </button>
-              <button class="staff-nav-button" type="button" data-action="navigate" data-view="mine" data-type="expense" data-feature="expense">
-                <span aria-hidden="true">€</span>
-                <span data-i18n="staff.home.addExpense"></span>
-              </button>
-              <button class="staff-nav-button" type="button" data-action="navigate" data-view="mine" data-type="news" data-feature="news">
-                <span aria-hidden="true">✦</span>
-                <span data-i18n="staff.navigation.news"></span>
-              </button>
-              <button class="staff-nav-button" type="button" data-action="navigate" data-view="review" data-requires="review">
-                <span aria-hidden="true">✓</span>
-                <span data-i18n="staff.navigation.review"></span>
-                <span id="reviewBadge" class="staff-nav-badge" hidden></span>
-              </button>
-              <button class="staff-nav-button" type="button" data-action="navigate" data-view="audit" data-requires="audit">
-                <span aria-hidden="true">◷</span>
-                <span data-i18n="staff.navigation.audit"></span>
-              </button>
+              <!-- Groups hide themselves when the user may open none of their items. -->
+              <div class="staff-nav-group" role="group" aria-labelledby="navGroupContent" data-nav-group>
+                <p id="navGroupContent" class="staff-nav-group-label" data-i18n="staff.navigation.groupContent"></p>
+                <button class="staff-nav-button" type="button" data-action="navigate" data-view="mine" data-type="news" data-feature="news">
+                  <span aria-hidden="true">✦</span>
+                  <span data-i18n="staff.navigation.news"></span>
+                </button>
+                <button class="staff-nav-button" type="button" data-action="navigate" data-view="partners" data-requires="content" hidden>
+                  <span aria-hidden="true">◇</span>
+                  <span data-i18n="staff.navigation.partners"></span>
+                </button>
+                <button class="staff-nav-button" type="button" data-action="navigate" data-view="media" data-requires="content" hidden>
+                  <span aria-hidden="true">▦</span>
+                  <span data-i18n="staff.navigation.media"></span>
+                </button>
+              </div>
+              <div class="staff-nav-group" role="group" aria-labelledby="navGroupFinance" data-nav-group>
+                <p id="navGroupFinance" class="staff-nav-group-label" data-i18n="staff.navigation.groupFinance"></p>
+                <button class="staff-nav-button" type="button" data-action="navigate" data-view="mine" data-type="expense" data-feature="expense">
+                  <span aria-hidden="true">€</span>
+                  <span data-i18n="staff.home.addExpense"></span>
+                </button>
+                <button class="staff-nav-button" type="button" data-action="navigate" data-view="financial" data-financial-access hidden><span aria-hidden="true">▤</span><span>DOKUMENDID</span></button>
+                <button class="staff-nav-button" type="button" data-action="navigate" data-view="financial" data-type="invoice" data-financial-access hidden><span aria-hidden="true">€</span><span>Arved</span></button>
+                <button class="staff-nav-button" type="button" data-action="navigate" data-view="financial" data-type="quotation" data-financial-access hidden><span aria-hidden="true">▤</span><span>Hinnapakkumised</span></button>
+              </div>
+              <div class="staff-nav-group" role="group" aria-labelledby="navGroupAdministration" data-nav-group>
+                <p id="navGroupAdministration" class="staff-nav-group-label" data-i18n="staff.navigation.groupAdministration"></p>
+                <button class="staff-nav-button" type="button" data-action="navigate" data-view="review" data-requires="review">
+                  <span aria-hidden="true">✓</span>
+                  <span data-i18n="staff.navigation.review"></span>
+                  <span id="reviewBadge" class="staff-nav-badge" hidden></span>
+                </button>
+                <button class="staff-nav-button" type="button" data-action="navigate" data-view="audit" data-requires="audit">
+                  <span aria-hidden="true">◷</span>
+                  <span data-i18n="staff.navigation.audit"></span>
+                </button>
+                <button class="staff-nav-button" type="button" data-action="navigate" data-view="resignation"><span aria-hidden="true">↗</span><span>Lahkumisavaldus</span></button>
+              </div>
             </nav>
             <div class="staff-sidebar-note">
               <span aria-hidden="true">●</span>

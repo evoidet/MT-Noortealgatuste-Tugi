@@ -143,3 +143,18 @@ test("partners component hides empty sections and never renders inactive partner
   assert.match(html, /rel="noopener noreferrer"/);
   assert.doesNotMatch(html, /Arhiveeritud/);
 });
+
+test("admin navigation groups content, finance and administration; content screens need content:manage", async () => {
+  const html = await read("staff-app/public/index.html");
+  for (const group of ["Content", "Finance", "Administration"]) {
+    assert.ok(html.includes(`data-i18n="staff.navigation.group${group}"`), group);
+  }
+  for (const view of ["partners", "media"]) {
+    assert.ok(html.includes(`data-view="${view}" data-requires="content" hidden`), view);
+  }
+  const app = await read("staff-app/public/app.js");
+  assert.match(app, /hasAnyPermission\("content:manage"\)/);
+  assert.match(app, /import\("\.\/content\.js"\)/);
+  const module = await read("staff-app/public/content.js");
+  assert.match(module, /export async function mountContent/);
+});
