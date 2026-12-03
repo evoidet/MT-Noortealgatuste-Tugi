@@ -377,8 +377,11 @@ export function financialRoutes({
             (v) => String(v).toLowerCase() === email,
           ),
         );
-      } catch {
-        /* SMTP outcomes can be ambiguous: never automatically retry a financial email. */
+      } catch (error) {
+        /* SMTP outcomes can be ambiguous: never automatically retry a financial email.
+           The failure is logged (without message content) so it can be investigated. */
+        logger.error("financial_email_uncertain", { documentId: doc.id, deliveryId,
+          ...safeOperationalError(error, "FINANCIAL_EMAIL_UNCERTAIN") });
       }
       const document = await database.finishFinancialDelivery({
         id: doc.id,

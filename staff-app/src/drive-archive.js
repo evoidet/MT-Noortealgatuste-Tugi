@@ -52,7 +52,9 @@ function archiveFolderName(submission) {
     : /^\d{4}-\d{2}-\d{2}$/.test(timestampDate) ? timestampDate : "undated";
   const name = safeDriveName(submission?.creatorName || submission?.creatorEmail, "Staff");
   const shortId = String(submission?.id || "submission").slice(0, 8);
-  return safeDriveName(`${date} — Kuulaaruanne — ${name} — ${shortId}`, `Kuulaaruanne — ${shortId}`);
+  // Existing folders are found by appProperties, not by name, so correcting
+  // the spelling only affects folders created from now on.
+  return safeDriveName(`${date} — Kuluaruanne — ${name} — ${shortId}`, `Kuluaruanne — ${shortId}`);
 }
 
 function invoiceFilename(submission) {
