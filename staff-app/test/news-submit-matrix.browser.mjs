@@ -108,9 +108,14 @@ try {
   for (const [index, testCase] of cases.entries()) {
     const title = `Matrix ${index} ${testCase.image || "text"} ${testCase.summary ? "summary" : "no summary"}`;
     const summary = testCase.summary ? "Lühike kokkuvõte." : "";
-    await control({ aiMode: testCase.summary ? "success" : "missing" });
+    // Since d3ca459 publication always produces the et/ru/en versions through
+    // the AI service, so every successful case has a provider. The optional
+    // correction is offered but never used: the only provider call is the
+    // publication translation. (AI missing is covered separately below.)
+    await control({ aiMode: "ready" });
     const page = await form(title, summary, testCase.image);
-    assert.equal(await page.locator('[data-action="open-ai"][data-target="newsContent"]').count(), testCase.summary ? 1 : 0);
+    assert.equal(await page.locator('[data-action="open-ai"][data-target="newsContent"]').count(), 1);
+    const aiCallsBefore = (await snapshot()).aiCalls;
     let submitCount = 0;
     page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/submit")) submitCount++; });
     await preview(page);
@@ -118,6 +123,7 @@ try {
     await page.locator(".staff-success-view").waitFor();
     assert.equal(submitCount, 1, "Double click sends only one final Submit");
     const state = await snapshot();
+    assert.equal(state.aiCalls - aiCallsBefore, 1, "only the publication translation calls AI");
     const matches = state.items.filter((item) => item.data.title === title);
     assert.equal(matches.length, 1, "Exactly one persisted submission");
     const item = matches[0];
@@ -151,9 +157,27 @@ try {
     await publicPage.locator("#newsArticleContent h1").waitFor();
     assert.equal(await publicPage.locator("#newsArticleContent h1").innerText(), title);
     if (testCase.image) await publicPage.waitForFunction(() => document.querySelector(".news-article-image img")?.naturalWidth > 0);
-    console.log(`PASS real matrix: ${testCase.image || "no image"}, summary=${Boolean(summary)}, AI=${testCase.summary ? "enabled unused" : "disabled"}, ${attachments[0]?.size || 0} image bytes, double click, refreshed staff/public`);
+    console.log(`PASS real matrix: ${testCase.image || "no image"}, summary=${Boolean(summary)}, AI correction offered, unused, ${attachments[0]?.size || 0} image bytes, double click, refreshed staff/public`);
     await page.close();
   }
+
+  // Without an AI provider the article cannot be translated, so publication
+  // must fail visibly and keep the draft and its image (no success view).
+  await control({ aiMode: "missing", restart: true });
+  const noAiPage = await form("No AI publication", "", "png");
+  assert.equal(await noAiPage.locator('[data-action="open-ai"]').count(), 0, "no AI controls without a provider");
+  await preview(noAiPage);
+  await noAiPage.locator('[data-action="submit-preview"]').click();
+  await noAiPage.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
+  assert.equal(await noAiPage.locator(".staff-success-view").count(), 0);
+  assert.ok((await noAiPage.locator(".staff-toast--error").last().innerText()).trim(), "visible error without AI");
+  assert.equal(await noAiPage.locator('[data-action="submit-preview"]').isEnabled(), true, "retry available");
+  const noAiState = await snapshot();
+  const noAiItem = noAiState.items.find((item) => item.data.title === "No AI publication");
+  assert.equal(noAiItem.status, "DRAFT");
+  assert.equal(noAiState.attachments.filter((attachment) => attachment.submissionId === noAiItem.id).length, 1);
+  console.log("PASS no AI provider: publication refused visibly, draft and image retained, retry enabled");
+  await noAiPage.close();
 
   // These are explicit browser transport injections, not claims that production
   // generated these responses. Existing SQL rows/images must survive each one.

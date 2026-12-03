@@ -102,11 +102,17 @@ try {
 
   // Exact minimum sequence: form -> preview -> direct repository publish -> public.
   const minimalBody = 'õ ä ö ü š ž: "Tsitaat" ja O’Connor.\n\nTeine lõik.';
+  // Since d3ca459 publication always produces the et/ru/en versions through
+  // the AI service, so a provider is configured. The optional AI correction
+  // is offered but the minimum path never uses it: the only provider call is
+  // the publication translation.
   const minimum = await start(writer, "Minimum workflow article", minimalBody);
-  assert.equal(await minimum.locator('[data-action="open-ai"][data-target="newsTitle"]').count(), 0);
+  assert.equal(await minimum.locator('[data-action="open-ai"][data-target="newsTitle"]').count(), 1);
+  const aiCallsBefore = (await snapshot()).aiCalls;
   await preview(minimum);
   await submit(minimum);
   let state = await snapshot();
+  assert.equal(state.aiCalls - aiCallsBefore, 1, "only the publication translation calls AI");
   const minimumItem = state.items.find((item) => item.data.title === "Minimum workflow article");
   assert.equal(minimumItem.status, "PUBLISHED");
   assert.equal(minimumItem.data.summary, "");
@@ -163,6 +169,8 @@ try {
   await retry.waitForFunction(() => !document.querySelector("#aiGenerateButton")?.disabled);
   await retry.locator('[data-action="close-ai"]').last().click();
   assert.equal(await retry.locator("#newsContent").inputValue(), "Unchanged original article.");
+  // The provider recovers: publication needs the et/ru/en translation.
+  await control({ aiMode: "ready" });
   await retry.locator('#submissionForm button[type="submit"]').click();
   await retry.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
   assert.equal(await retry.locator(".staff-success-view").count(), 0);
