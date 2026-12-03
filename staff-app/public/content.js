@@ -705,6 +705,11 @@ async function onClick(event) {
 
 function onChange(event) {
   const target = event.target;
+  if (target.matches?.("[data-gallery-photo]")) {
+    const gallery = target.closest(".content-site-gallery");
+    const count = gallery.querySelectorAll("[data-gallery-photo]:checked").length;
+    gallery.querySelector("summary").textContent = `Galerii (${count} valitud)`;
+  }
   if (target.matches?.("[data-link-type]")) {
     const row = target.closest("[data-link-row]");
     loadTargets().then((targets) => {

@@ -152,7 +152,9 @@ try {
       assert.equal(await page.locator('meta[name="description"]').getAttribute("content"), item.excerpt || item.content[0]);
       if (item === full) {
         const heading = await page.locator(".news-article-heading").innerText();
-        for (const value of [item.excerpt, item.author, item.authorRole, item.project]) assert.ok(heading.includes(value), label);
+        for (const value of [item.excerpt, item.author, item.authorRole]) assert.ok(heading.includes(value), label);
+        // Since functional update 1.0 the project is shown with the related event/project links.
+        assert.ok((await page.locator(".news-article-relations").innerText()).includes(item.project), label);
         assert.equal(await page.locator('.news-article-text a[href="https://example.org/register?event=audit"]').count(), 1);
         const cover = page.locator(".news-article-image img");
         assert.equal(await cover.getAttribute("alt"), item.imageAlt);
@@ -190,7 +192,8 @@ try {
   }));
   label = "101st published article listing and search";
   await page.goto(`${origin}/uudised.html?lang=en`, { waitUntil: "networkidle" });
-  assert.equal(await page.locator('#newsListingView a[href*="id=paginated-100"]').count(), 1);
+  // Since functional update 1.0 long lists load progressively ("load more"); search still finds every article.
+  assert.equal(await page.locator("#newsListingView .news-load-more button").count(), 1);
   await page.locator("#newsSearch").fill("Last paginated searchable story");
   await page.waitForFunction(() => new URL(location.href).searchParams.get("q") === "Last paginated searchable story");
   assert.equal(await page.locator("#newsListingView .news-featured-card, #newsListingView .news-card").count(), 1);
@@ -225,6 +228,11 @@ try {
     await page.waitForLoadState("networkidle");
     assert.equal(await page.locator("#newsArticleContent h1").innerText(), minimum.title);
   }
+  // Lightbox checks use the repository articles only: since functional update
+  // 1.0 no article is pinned as featured, so a synthetic photo-less 2099 article
+  // would otherwise be the first card.
+  individualArticles.clear();
+  publishedItems = [];
   for (const [route, cardSelector, overlaySelector] of [
     ["laager.html", ".camp-gallery-item", ".camp-lightbox img"],
     ["tunnustusgala.html", ".gala-gallery-item", ".gala-lightbox img"],

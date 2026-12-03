@@ -170,8 +170,10 @@ export function contentRepository(pool, transaction) {
       const pattern = `%/api/staff/public/media/${id}%`;
       const submissions = await pool.query(`SELECT id, status, data_json->>'title' AS title FROM submissions
         WHERE type = 'news' AND data_json::text LIKE $1 ORDER BY updated_at DESC LIMIT 20`, [pattern]);
+      // Before migration 019 there are no site settings that could use the asset.
       const settings = await pool.query(`SELECT 1 FROM site_content_settings
-        WHERE key = 'overrides' AND value::text LIKE $1`, [`%"${id}"%`]);
+        WHERE key = 'overrides' AND value::text LIKE $1`, [`%"${id}"%`])
+        .catch((error) => { if (error?.code === "42P01") return { rows: [] }; throw error; });
       return {
         partners: partners.rows.map((row) => ({ id: row.id, name: row.name })),
         news: submissions.rows.map((row) => ({ id: row.id, status: row.status, title: row.title || "" })),

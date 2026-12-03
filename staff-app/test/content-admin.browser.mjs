@@ -1,5 +1,6 @@
-// Browser smoke test for the content admin screens (partners and media) and
-// the grouped navigation. Synthetic in-memory API only; no real services.
+// Browser smoke test for the content admin screens (partners, media and, since
+// 1.1, events/projects/article photos), the grouped navigation and the mobile
+// and tablet "More" menu. Synthetic in-memory API only; no real services.
 // Run from the repository root: node staff-app/test/content-admin.browser.mjs [path-to-playwright]
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -14,6 +15,11 @@ await mkdir(output, { recursive: true });
 const logo = { id: '11111111-1111-4111-8111-111111111111', folder: 'partner-logos', originalName: 'logo.png', size: 2048,
   width: 400, height: 100, altText: 'Näidis logo', credit: '', usageNotes: '', projectCode: null, eventId: null,
   url: '/api/staff/public/media/11111111-1111-4111-8111-111111111111' };
+const photo = { ...logo, id: '33333333-3333-4333-8333-333333333333', folder: 'tunnustusgala-2026', originalName: 'gala-laval.jpg',
+  altText: 'Gala laval', url: '/api/staff/public/media/33333333-3333-4333-8333-333333333333' };
+const SUMMARY = 'ida-virumaa-noorte-tunnustusgala-2026-toimus-edukalt';
+const site = { value: {}, version: 0, published: false };
+let financialAccess = false;
 const partners = new Map();
 const calls = [];
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -29,7 +35,7 @@ const server = createServer(async (req, res) => {
   };
   if (path === '/api/staff/session') return json({ authenticated: true, csrfToken: 'synthetic',
     user: { id: 'synthetic', name: 'Sisu Toimetaja', email: 'editor@example.test', role: 'editor' },
-    permissions: ['news:create', 'content:manage'], financialAccess: false, documentTemplates: {}, reimbursementRecipients: [] });
+    permissions: ['news:create', 'content:manage'], financialAccess, documentTemplates: {}, reimbursementRecipients: [] });
   if (path === '/api/staff/submissions') return json({ items: [] });
   if (path.startsWith('/api/staff/public/media/')) return res.writeHead(200, { 'Content-Type': 'image/png' }).end(png);
   if (path.startsWith('/api/staff/content/')) {
@@ -39,7 +45,30 @@ const server = createServer(async (req, res) => {
     if (route === '/targets') return json({ news: [{ id: 'naide-uudis', title: 'Näide', source: 'legacy' }],
       events: [{ id: 'tunnustusgala-2026', status: 'completed' }], projects: [{ code: 'G01', title: 'Tunnustusgala' }],
       mediaFolders: ['news', 'partner-logos'] });
-    if (route === '/media') return json({ items: [logo], folders: [] });
+    if (route === '/media') {
+      const folder = url.searchParams.get('folder');
+      return json({ items: [logo, photo].filter((item) => !folder || item.folder === folder), folders: [] });
+    }
+    if (route === '/site-content' && req.method === 'GET') return json({
+      settings: { value: site.value, version: site.version },
+      defaults: {
+        events: [{ id: 'tunnustusgala-2026', titleKey: '', status: 'completed', albumUrl: '' }],
+        projects: [{ slug: 'tunnustusgala', code: 'G01', titleKey: '', status: 'active', years: [2025, 2026] }],
+        articles: [{ id: SUMMARY, published: false, date: '2026-12-03', eventId: 'tunnustusgala-2026', titleKey: '' }]
+      },
+      eventStatuses: ['auto', 'upcoming', 'registration_open', 'registration_closed', 'in_progress', 'completed', 'cancelled'],
+      publication: { pendingChanges: site.version > 0 && !site.published, lastPublishedAt: null }
+    });
+    if (route === '/site-content' && req.method === 'PUT') {
+      const input = await body();
+      assert.equal(input.version, site.version, 'optimistic version is sent');
+      Object.assign(site, { value: input.value, version: site.version + 1, published: false });
+      return json({ settings: { value: site.value, version: site.version } });
+    }
+    if (route === '/site-content/publish' && req.method === 'POST') {
+      site.published = true;
+      return json({ published: true, unchanged: false, commitSha: 'synthetic' });
+    }
     if (route === `/media/${logo.id}/usage`) return json({ partners: [...partners.values()].filter((p) => p.logoMediaId === logo.id)
       .map((p) => ({ id: p.id, name: p.name })), news: [] });
     if (route === '/partners' && req.method === 'GET') return json({ items: [...partners.values()],
@@ -121,6 +150,79 @@ try {
   await page.getByRole('button', { name: 'Tagasi' }).click();
   await page.locator('.content-card--media').first().waitFor();
   await page.screenshot({ path: resolve(output, 'media-mobile.png'), fullPage: true });
+
+  // ---- Mobile (390 px): bottom navigation + "More" menu -------------------
+  const more = page.locator('#moreMenuButton');
+  const menu = page.locator('#moreMenu');
+  const noHorizontalScroll = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  assert.equal(await page.locator('.staff-sidebar').isVisible(), false, 'sidebar is hidden on mobile');
+  assert.equal(await more.isVisible(), true, 'More is in the bottom navigation');
+  assert.ok(await noHorizontalScroll(), 'no horizontal scrolling on mobile');
+  const bottomButtons = await page.locator('.staff-bottom-nav-button:visible').count();
+  assert.ok(bottomButtons <= 5, `bottom navigation stays uncrowded (${bottomButtons} buttons)`);
+  await more.click();
+  await menu.waitFor({ state: 'visible' });
+  assert.equal(await more.getAttribute('aria-expanded'), 'true');
+  for (const name of ['Partnerid', 'Meediakogu', 'Sündmused ja projektid', 'Uudised']) {
+    assert.ok(await menu.getByRole('button', { name, exact: true }).isVisible(), `More menu offers ${name}`);
+  }
+  assert.equal(await menu.getByRole('button', { name: 'Arved' }).count(), 0, 'finance items need finance access');
+  await page.screenshot({ path: resolve(output, 'more-menu-mobile.png') });
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+
+  await more.click();
+  await menu.getByRole('button', { name: 'Sündmused ja projektid' }).click();
+  await menu.waitFor({ state: 'hidden' });
+  await page.getByRole('heading', { name: 'Sündmused ja projektid' }).waitFor();
+  assert.ok(await noHorizontalScroll(), 'site content screen fits the mobile width');
+  await page.locator('#siteEvent0Album').fill('https://photos.example.org/gala-2026');
+  await page.locator('#siteArticle0Publication').selectOption('published');
+  await page.locator('#siteArticle0Date').fill('2026-12-10');
+  await page.locator('#siteArticle0Cover').selectOption(photo.id);
+  await page.locator('.content-site-gallery summary').click();
+  await page.locator(`[data-gallery-photo][value="${photo.id}"]`).check();
+  await page.getByText('Galerii (1 valitud)').waitFor();
+  await page.locator('#siteProject0Years').fill('2025, 2026');
+  await page.screenshot({ path: resolve(output, 'site-content-mobile.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Salvesta' }).click();
+  await page.getByText('Salvestatud.').waitFor();
+  assert.deepEqual(site.value.events['tunnustusgala-2026'], { status: '', albumUrl: 'https://photos.example.org/gala-2026' });
+  assert.deepEqual(site.value.articles[SUMMARY], { publication: 'published', date: '2026-12-10', coverMediaId: photo.id, galleryMediaIds: [photo.id] });
+  assert.deepEqual(site.value.projects.tunnustusgala, { status: '', years: [2025, 2026] });
+  await page.getByRole('button', { name: 'Avalda veebilehel' }).click();
+  await page.getByText('Avaldatud.').waitFor();
+  assert.equal(site.published, true);
+
+  // ---- Tablet (820 px): same menu, laid out in columns ---------------------
+  await page.setViewportSize({ width: 820, height: 1180 });
+  assert.equal(await more.isVisible(), true, 'More is available on tablets');
+  await more.click();
+  await menu.waitFor({ state: 'visible' });
+  assert.ok(await noHorizontalScroll(), 'no horizontal scrolling on tablet');
+  await page.screenshot({ path: resolve(output, 'more-menu-tablet.png') });
+  await menu.locator('.staff-more-close').click();
+  await menu.waitFor({ state: 'hidden' });
+
+  // ---- Desktop (1440 px): sidebar only ------------------------------------
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  assert.equal(await more.isVisible(), false, 'no bottom navigation on desktop');
+  assert.equal(await sidebar.locator('[data-view="site-content"]').isVisible(), true);
+  await more.evaluate((button) => button.click());
+  assert.equal(await menu.isVisible(), false, 'the menu never covers the desktop layout');
+  await page.keyboard.press('Escape');
+
+  // ---- Finance users see finance in the More menu -------------------------
+  financialAccess = true;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await more.waitFor({ state: 'visible' });
+  await more.click();
+  for (const name of ['Arved', 'Hinnapakkumised']) {
+    assert.ok(await menu.getByRole('button', { name, exact: true }).isVisible(), `More menu offers ${name} with finance access`);
+  }
+  await page.screenshot({ path: resolve(output, 'more-menu-finance-mobile.png') });
 
   assert.deepEqual(errors, []);
   console.log('content admin browser smoke test passed; screenshots in', output);

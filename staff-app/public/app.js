@@ -705,13 +705,26 @@ function openMoreMenu() {
   const sidebar = document.querySelector(".staff-sidebar-nav");
   if (!menu || !list || !sidebar) return;
   list.replaceChildren();
+  let loose = null;
   for (const node of sidebar.children) {
     if (node.hidden) continue;
     const copy = node.cloneNode(true);
     copy.querySelectorAll("[hidden]").forEach((element) => element.remove());
     copy.querySelectorAll("[id]").forEach((element) => element.removeAttribute("id"));
     copy.removeAttribute("aria-labelledby");
-    list.append(copy);
+    copy.removeAttribute("role");
+    // Ungrouped items (home, my submissions) share one column on tablets.
+    if (copy.classList.contains("staff-nav-button")) {
+      if (!loose) {
+        loose = document.createElement("div");
+        loose.className = "staff-nav-group";
+        list.append(loose);
+      }
+      loose.append(copy);
+    } else {
+      loose = null;
+      list.append(copy);
+    }
   }
   menu.hidden = false;
   document.getElementById("moreMenuButton")?.setAttribute("aria-expanded", "true");
