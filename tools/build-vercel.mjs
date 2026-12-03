@@ -1,4 +1,7 @@
 import { optimizeImages } from "./optimize-images.mjs";
+import { buildContent, draftAssetPaths } from "./build-content.mjs";
+import { loadNewsItems } from "../scripts/lib/news-catalog.mjs";
+import { readFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { cp, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -16,7 +19,8 @@ const publicFiles = new Set([
   "gala.css", "privacy.css", "documents.css", "translations.js", "i18n.js",
   "script.js", "seasonal-effects.js", "site-config.js", "sender-init.js", "news-data.js", "published-news.json", "news-home.js",
   "responsive-images.js", "news.js", "news-photo-lightbox.js", "favicon.ico", "favicon.png",
-  "apple-touch-icon.png", "robots.txt", "sitemap.xml"
+  "apple-touch-icon.png", "robots.txt", "sitemap.xml",
+  "site-content.js", "partners.js", "published-partners.json", "content-components.css"
 ]);
 
 async function runNodeScript(relativePath, args = []) {
@@ -64,17 +68,28 @@ for (const entry of await readdir(projectRoot, { withFileTypes: true })) {
   await cp(resolve(projectRoot, entry.name), resolve(outputDirectory, entry.name));
 }
 
+// Photos prepared for draft articles are not deployed until the article is published.
+const draftAssetPrefixes = draftAssetPaths(
+  loadNewsItems(await readFile(resolve(projectRoot, "news-data.js"), "utf8"))
+);
+
 // Team JPGs are rebuild sources, never public downloads. Only their WebP variants ship.
 await cp(resolve(projectRoot, "assets"), resolve(outputDirectory, "assets"), {
   recursive: true,
   filter: (source) => {
     const relative = source.slice(resolve(projectRoot, "assets").length).replaceAll("\\", "/");
     return !relative.includes("Zone.Identifier") &&
+      !draftAssetPrefixes.some((prefix) => relative === prefix || relative.startsWith(`${prefix}/`)) &&
       !/^\/team\/[^/]+\.jpg$/i.test(relative) &&
       relative !== "/team/optimized/report.json";
   },
 });
 await cp(resolve(projectRoot, "staff-app/public"), resolve(outputDirectory, "admin"), { recursive: true });
+
+// Draft text removal, folder galleries, article pages and sitemap. Runs before
+// image optimisation so the generated article pages get responsive images too.
+const content = await buildContent(projectRoot, outputDirectory);
+console.log(`Content: ${content.articles} public articles, ${content.galleries} galleries, drafts excluded: ${content.draftIds.join(", ") || "none"}.`);
 
 await optimizeImages(projectRoot, outputDirectory, publicFiles);
 

@@ -34,9 +34,15 @@
       );
     };
 
+    const requestedId = window.NEWS_ARTICLE_ID || new URLSearchParams(window.location.search).get("id") || "";
     const allItems = Array.isArray(window.NEWS_ITEMS)
-      ? window.NEWS_ITEMS.filter((item) => item && item.published !== false)
+      ? window.NEWS_ITEMS.filter((item) => item && (
+          item.published !== false ||
+          (window.NEWS_PREVIEW === true && item.id === requestedId)
+        ))
       : [];
+    const siteContent = window.SiteContent || null;
+    const PAGE_SIZE = 9;
 
     const categories = {
       all: t("news.categories.all"),
@@ -65,13 +71,15 @@
       }
     };
 
-    const renderArticleParagraph = (paragraph, index, content) => {
+    const renderArticleParagraph = (paragraph, index, content, options = {}) => {
   const text = String(paragraph || "").trim();
 
   if (!text) return "";
 
   /* Отдельная ссылка превращается в красивую кнопку */
   if (/^https?:\/\/\S+$/i.test(text)) {
+    // Registration and nomination links of a closed event are not shown.
+    if (options.registrationClosed) return "";
     const previousText = String(content[index - 1] || "").toLowerCase();
 
     let linkText = t("news.ui.openLink");
@@ -124,13 +132,17 @@
       }).format(date);
     };
 
+    // Pinned articles stay first; everything else is newest first. `featured`
+    // decides which article gets the large highlight card (see renderListing).
     const sortItems = (items) => [...items].sort((a, b) => {
-      if (Boolean(a.featured) !== Boolean(b.featured)) {
-        return Number(Boolean(b.featured)) - Number(Boolean(a.featured));
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) {
+        return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
       }
 
       return String(b.date || "").localeCompare(String(a.date || ""));
     });
+
+    const itemYear = (item) => (/^\d{4}/.test(String(item.date || "")) ? String(item.date).slice(0, 4) : "");
 
     const realItems = sortItems(
       allItems.filter((item) => item.placeholder !== true)
@@ -147,7 +159,9 @@
     const params = new URLSearchParams(window.location.search);
     let activeCategory = params.get("category") || "all";
     let searchValue = params.get("q") || "";
-    const articleId = params.get("id");
+    let activeYear = /^\d{4}$/.test(params.get("year") || "") ? params.get("year") : "";
+    let visibleCount = PAGE_SIZE;
+    const articleId = requestedId || null;
 
     if (!Object.prototype.hasOwnProperty.call(categories, activeCategory)) {
       activeCategory = "all";
@@ -214,14 +228,17 @@
       }
     }
 
-    const articleUrl = (item) => (
-      `/uudised.html?id=${encodeURIComponent(item.id)}` +
-      (
-        currentLanguage === "et"
-          ? ""
-          : `&lang=${encodeURIComponent(currentLanguage)}`
-      )
-    );
+    // The production build generates /uudised/<id> pages with article-specific
+    // social metadata. Local servers keep the query-string form.
+    const localHost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname);
+    const articlePath = (id) => (localHost
+      ? `/uudised.html?id=${encodeURIComponent(id)}`
+      : `/uudised/${encodeURIComponent(id)}`);
+    const articleUrl = (item) => {
+      const path = articlePath(item.id);
+      if (currentLanguage === "et") return path;
+      return `${path}${path.includes("?") ? "&" : "?"}lang=${encodeURIComponent(currentLanguage)}`;
+    };
 
     const authorHtml = (item, className = "news-author") => {
       const author = typeof item.author === "string" ? item.author.trim() : "";
@@ -267,6 +284,53 @@
         >` : ""}
       </div>
     `;
+
+    // Folder galleries are listed by the build in /news-galleries.json, so
+    // photos added to the folder appear without code changes. A missing
+    // manifest (local server, failed request) simply shows no gallery.
+    let galleryManifest = {};
+    const loadGalleryManifest = async (item) => {
+      if (!item?.galleryFolder) return;
+      try {
+        const response = await fetch("/news-galleries.json", { credentials: "omit" });
+        if (!response.ok) return;
+        const payload = await response.json();
+        if (payload && typeof payload === "object" && !Array.isArray(payload)) galleryManifest = payload;
+      } catch {
+        galleryManifest = {};
+      }
+    };
+
+    const folderGalleryHtml = (item) => {
+      const entries = Array.isArray(galleryManifest[item.galleryFolder])
+        ? galleryManifest[item.galleryFolder]
+        : [];
+      const photos = entries.filter((entry) => (
+        entry && typeof entry.src === "string" && entry.src.startsWith(`${item.galleryFolder}/`)
+      ));
+      if (!photos.length) return "";
+      return `
+        <section class="news-article-gallery" aria-label="${escapeHtml(t("news.ui.galleryTitle"))}">
+          <h2>${escapeHtml(t("news.ui.galleryTitle"))}</h2>
+          <div class="news-article-gallery-grid">
+            ${photos.map((photo, index) => `
+              <figure class="news-article-original news-article-gallery-item">
+                <img
+                  src="${escapeHtml(photo.src)}"
+                  ${window.newsImageAttributes?.(photo.src, "(max-width: 760px) calc(50vw - 24px), 380px") || ""}
+                  alt="${escapeHtml(photo.alt || `${item.imageAlt || item.title} (${index + 1})`)}"
+                  ${Number(photo.width) > 0 && Number(photo.height) > 0
+                    ? `width="${Math.round(photo.width)}" height="${Math.round(photo.height)}"`
+                    : ""}
+                  loading="lazy"
+                  decoding="async"
+                >
+                ${photo.credit ? `<figcaption>${escapeHtml(photo.credit)}</figcaption>` : ""}
+              </figure>`).join("")}
+          </div>
+        </section>
+      `;
+    };
 
     const originalImageHtml = (item) => {
       const images = Array.isArray(item.additionalImages) && item.additionalImages.length
@@ -318,6 +382,7 @@
         <div class="news-card-body">
           <div class="news-card-meta">
             <span>${escapeHtml(item.categoryLabel || t("common.nav.news"))}</span>
+            ${item.pinned ? `<span class="news-pinned-badge">${escapeHtml(t("news.ui.pinned"))}</span>` : ""}
             <time datetime="${escapeHtml(item.date)}">${escapeHtml(formatDate(item))}</time>
           </div>
 
@@ -377,7 +442,8 @@
 
     const getFilteredItems = () => sortedItems.filter((item) => {
       const categoryMatch = (
-        activeCategory === "all" || item.category === activeCategory
+        (activeCategory === "all" || item.category === activeCategory) &&
+        (!activeYear || itemYear(item) === activeYear)
       );
 
       const needle = searchValue.trim().toLocaleLowerCase(locale);
@@ -407,6 +473,10 @@
 
       if (activeCategory !== "all") {
         next.set("category", activeCategory);
+      }
+
+      if (activeYear) {
+        next.set("year", activeYear);
       }
 
       if (searchValue.trim()) {
@@ -508,9 +578,33 @@
         `)
         .join("");
 
-      filtersTarget.querySelectorAll("button").forEach((button) => {
+      // Year archive: shown only when articles span more than one year.
+      const years = [...new Set(sourceItems.map(itemYear).filter(Boolean))].sort().reverse();
+      if (years.length > 1) {
+        filtersTarget.insertAdjacentHTML("beforeend", `
+          <span class="news-archive-filters" role="group" aria-label="${escapeHtml(t("news.ui.archiveLabel"))}">
+            ${["", ...years].map((year) => `
+              <button
+                type="button"
+                class="news-archive-button${year === activeYear ? " is-active" : ""}"
+                data-year="${escapeHtml(year)}"
+                aria-pressed="${year === activeYear ? "true" : "false"}"
+              >${escapeHtml(year || t("news.ui.archiveAll"))}</button>`).join("")}
+          </span>`);
+      }
+
+      filtersTarget.querySelectorAll("button[data-category]").forEach((button) => {
         button.addEventListener("click", () => {
           activeCategory = button.dataset.category || "all";
+          visibleCount = PAGE_SIZE;
+          updateUrl();
+          renderListing();
+        });
+      });
+      filtersTarget.querySelectorAll("button[data-year]").forEach((button) => {
+        button.addEventListener("click", () => {
+          activeYear = button.dataset.year || "";
+          visibleCount = PAGE_SIZE;
           updateUrl();
           renderListing();
         });
@@ -539,8 +633,11 @@
       renderFilters();
 
       const items = getFilteredItems();
-      const featured = items[0];
-      const rest = items.slice(1);
+      // The highlight card is the first featured article in the current view,
+      // otherwise the first article. It is never repeated in the grid.
+      const featured = items.find((item) => item.featured) || items[0];
+      const rest = items.filter((item) => item !== featured);
+      const visibleRest = rest.slice(0, visibleCount);
 
       featuredTarget.innerHTML = featured
         ? featuredHtml(featured)
@@ -552,7 +649,20 @@
           </div>
         `;
 
-      gridTarget.innerHTML = rest.map(cardHtml).join("");
+      gridTarget.innerHTML = visibleRest.map(cardHtml).join("");
+
+      // Progressive loading keeps long archives fast without page reloads.
+      listingView.querySelector(".news-load-more")?.remove();
+      if (rest.length > visibleRest.length) {
+        gridTarget.insertAdjacentHTML("afterend", `
+          <div class="news-load-more">
+            <button type="button" class="news-button news-button-secondary">${escapeHtml(t("news.ui.loadMore"))}</button>
+          </div>`);
+        listingView.querySelector(".news-load-more button").addEventListener("click", () => {
+          visibleCount += PAGE_SIZE;
+          renderListing();
+        });
+      }
 
       if (resultsText) {
         const categoryText = categories[activeCategory] || categories.all;
@@ -587,23 +697,49 @@
         hero.hidden = true;
       }
 
-      const canonicalUrl =
-        `${listingCanonicalUrl}?id=${encodeURIComponent(item.id)}`;
+      const canonicalUrl = `${siteOrigin}/uudised/${encodeURIComponent(item.id)}`;
 
       setNewsMetadata({
-        pageTitle: `${item.title} | MTÜ Noortealgatuste Tugi`,
-        socialTitle: item.title,
-        description: item.excerpt || item.content?.find((paragraph) => typeof paragraph === "string" && paragraph.trim())?.slice(0, 200) || item.title,
+        pageTitle: `${item.seoTitle || item.title} | MTÜ Noortealgatuste Tugi`,
+        socialTitle: item.seoTitle || item.title,
+        description: item.seoDescription || item.excerpt || item.content?.find((paragraph) => typeof paragraph === "string" && paragraph.trim())?.slice(0, 200) || item.title,
         canonicalUrl,
-        image: item.image,
+        image: item.ogImage || item.image,
         type: "article"
       });
+
+      // Event lifecycle: an article about a finished or cancelled event keeps
+      // its text, but loses registration/nomination calls to action.
+      const event = item.eventId && siteContent ? siteContent.findEvent(item.eventId) : null;
+      const eventStatus = event ? siteContent.resolveStatus(event) : "";
+      const registrationClosed = Boolean(event) && eventStatus !== "registration_open";
+      const eventStart = event ? String(event.start || "").slice(0, 10) : "";
+      const writtenBeforeEvent = Boolean(event && item.date && eventStart && item.date < eventStart);
+      const isEventSummary = Boolean(event && event.summaryArticleId === item.id);
+      const summaryUrl = event && !isEventSummary ? siteContent.eventLink(event, "summary") : "";
+      const albumUrl = event && (eventStatus === "completed" || isEventSummary)
+        ? siteContent.eventLink(event, "album")
+        : "";
+      const eventNotice = event && writtenBeforeEvent && (eventStatus === "completed" || eventStatus === "cancelled")
+        ? `
+          <div class="news-event-notice" role="note" data-status="${escapeHtml(eventStatus)}">
+            <strong>${escapeHtml(t(eventStatus === "cancelled" ? "news.ui.eventCancelledTitle" : "news.ui.eventCompletedTitle"))}</strong>
+            <p>${escapeHtml(t("news.ui.eventCompletedText"))}</p>
+            ${summaryUrl ? `<a class="news-article-link" href="${escapeHtml(summaryUrl)}">${escapeHtml(t("news.ui.readEventSummary"))} <span aria-hidden="true">→</span></a>` : ""}
+          </div>`
+        : "";
 
       const content = Array.isArray(item.content) && item.content.length
         ? item.content
         : [item.excerpt];
       const links = [];
       const seenLinks = new Set();
+      const cta = item.cta && typeof item.cta === "object" ? item.cta : null;
+      const ctaUrl = cta ? safeExternalUrl(cta.url) : "";
+      if (ctaUrl && String(cta.label || "").trim() && !(registrationClosed && cta.kind === "registration")) {
+        seenLinks.add(ctaUrl);
+        links.push({ label: String(cta.label).trim(), url: ctaUrl, primary: true });
+      }
       for (const candidate of Array.isArray(item.links) ? item.links : []) {
         const label = String(candidate?.label || "").trim();
         const url = safeExternalUrl(candidate?.url);
@@ -611,20 +747,45 @@
         seenLinks.add(url);
         links.push({ label, url });
       }
-      const registrationUrl = safeExternalUrl(item.registrationUrl);
+      const registrationUrl = registrationClosed ? "" : safeExternalUrl(item.registrationUrl);
       if (registrationUrl && !seenLinks.has(registrationUrl)) {
         links.push({ label: t("news.ui.register"), url: registrationUrl });
       }
+      if (albumUrl && !seenLinks.has(albumUrl)) {
+        links.push({ label: t("news.ui.openAlbum"), url: albumUrl });
+      }
 
-      const related = sortItems(
-        sortedItems.filter((candidate) => candidate.id !== item.id)
-      )
-        .sort((a, b) => {
+      // Explicit related articles first, then the newest articles of the same category.
+      const explicitRelated = (Array.isArray(item.relatedIds) ? item.relatedIds : [])
+        .map((id) => sortedItems.find((candidate) => candidate.id === id))
+        .filter((candidate) => candidate && candidate.id !== item.id);
+      const related = [
+        ...explicitRelated,
+        ...sortItems(sortedItems.filter((candidate) => (
+          candidate.id !== item.id && !explicitRelated.includes(candidate)
+        ))).sort((a, b) => {
           const aSame = a.category === item.category ? 1 : 0;
           const bSame = b.category === item.category ? 1 : 0;
           return bSame - aSame;
         })
-        .slice(0, 3);
+      ].slice(0, 3);
+
+      const project = item.projectCode && siteContent ? siteContent.findProject(item.projectCode) : null;
+      const projectHtml = project ? `
+        <div class="news-article-relation">
+          <span>${escapeHtml(t("news.ui.relatedProject"))}</span>
+          <a href="${escapeHtml(project.page)}">${escapeHtml(t(project.titleKey) || project.code)}</a>
+        </div>` : (item.project ? `
+        <div class="news-article-relation">
+          <span>${escapeHtml(t("news.ui.relatedProject"))}</span>
+          <strong>${escapeHtml(item.project)}</strong>
+        </div>` : "");
+      const eventHtml = event ? `
+        <div class="news-article-relation">
+          <span>${escapeHtml(t("news.ui.relatedEvent"))}</span>
+          <a href="${escapeHtml(event.page)}">${escapeHtml(t(event.titleKey) || event.id)}</a>
+          <em class="event-status-badge" data-status="${escapeHtml(eventStatus)}">${escapeHtml(siteContent.statusLabel(eventStatus))}</em>
+        </div>` : "";
 
       articleTarget.innerHTML = `
         <a
@@ -646,8 +807,11 @@
           <h1>${escapeHtml(item.title)}</h1>
           ${item.excerpt ? `<p>${escapeHtml(item.excerpt)}</p>` : ""}
           ${authorHtml(item, "news-article-author")}
-          ${item.project ? `<span class="news-article-author">${escapeHtml(t("news.ui.project", { project: item.project }))}</span>` : ""}
         </div>
+
+        ${window.NEWS_PREVIEW && item.published === false ? `
+          <div class="news-event-notice" role="status"><strong>${escapeHtml(t("news.ui.draftPreview"))}</strong></div>` : ""}
+        ${eventNotice}
 
         <div class="news-article-hero" data-news-reveal>
           ${imageHtml(
@@ -665,12 +829,12 @@
           <article class="news-article-text" data-news-reveal>
            ${content
             .map((paragraph, index) =>
-              renderArticleParagraph(paragraph, index, content)
+              renderArticleParagraph(paragraph, index, content, { registrationClosed })
             )
             .join("")}
 
             ${links.length ? `<div class="news-article-links">${links.map((link) => `
-              <a class="news-article-link" href="${escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer">
+              <a class="news-article-link${link.primary ? " news-article-link-primary" : ""}" href="${escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer">
                 ${escapeHtml(link.label)} <span aria-hidden="true">↗</span>
               </a>`).join("")}</div>` : ""}
 
@@ -684,6 +848,11 @@
             ` : ""}
 
             ${originalImageHtml(item)}
+            ${folderGalleryHtml(item)}
+
+            ${projectHtml || eventHtml ? `<div class="news-article-relations">${projectHtml}${eventHtml}</div>` : ""}
+
+            <div data-partners-target="news:${escapeHtml(item.id)}" hidden></div>
           </article>
 
           <aside class="news-article-aside" data-news-reveal>
@@ -714,6 +883,7 @@
 
       removeBrokenImages(articleView);
       initRevealAndTilt(articleView);
+      window.SitePartners?.renderAll(articleView);
     };
 
     if (searchInput) {
@@ -725,6 +895,7 @@
 
         searchTimer = window.setTimeout(() => {
           searchValue = searchInput.value.trim();
+          visibleCount = PAGE_SIZE;
           updateUrl();
           renderListing();
         }, 140);
@@ -736,6 +907,7 @@
       : null;
 
     if (selectedArticle) {
+      await loadGalleryManifest(selectedArticle);
       renderArticle(selectedArticle);
     } else if (articleId && listingView && articleView && articleTarget) {
       listingView.hidden = true;

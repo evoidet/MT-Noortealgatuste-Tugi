@@ -619,6 +619,15 @@ document.addEventListener("DOMContentLoaded", function () {
       return;
     }
 
+    // The shared event lifecycle (site-content.js) decides whether a
+    // countdown is still meaningful. Completed or cancelled events never
+    // start a timer, so no expired countdown is shown.
+    const lifecycleEventId = galaCountdown.closest("[data-event-id]")?.getAttribute("data-event-id");
+    if (lifecycleEventId && window.SiteContent && !window.SiteContent.isCountdownActive(lifecycleEventId)) {
+      galaCountdown.hidden = true;
+      return;
+    }
+
     const daysElement = document.getElementById("countdownDays");
     const hoursElement = document.getElementById("countdownHours");
     const minutesElement = document.getElementById("countdownMinutes");

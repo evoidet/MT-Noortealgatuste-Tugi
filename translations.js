@@ -2991,6 +2991,117 @@
       "Увеличенная фотография"
     ],
 
+    /* ---------- Functional update 1.0: events, projects, partners, news ---------- */
+
+    "content.eventStatus.upcoming": ["Tulemas", "Upcoming", "Скоро"],
+    "content.eventStatus.registration_open": ["Registreerimine avatud", "Registration open", "Регистрация открыта"],
+    "content.eventStatus.registration_closed": ["Registreerimine suletud", "Registration closed", "Регистрация закрыта"],
+    "content.eventStatus.in_progress": ["Toimumas", "In progress", "Проходит сейчас"],
+    "content.eventStatus.completed": ["Toimunud", "Completed", "Состоялось"],
+    "content.eventStatus.cancelled": ["Tühistatud", "Cancelled", "Отменено"],
+    "content.projectStatus.active": ["Aktiivne", "Active", "Активный"],
+    "content.projectStatus.completed": ["Lõpetatud", "Completed", "Завершён"],
+    "content.projects.G01": ["Ida-Virumaa noorte tunnustusgala", "Ida-Virumaa Youth Recognition Gala", "Гала признания молодёжи Ида-Вирумаа"],
+    "content.projects.L01": ["Projektikirjutamise laager", "Project writing camp", "Лагерь по написанию проектов"],
+    "content.projects.streetDanceJam": ["Street Dance Jam", "Street Dance Jam", "Street Dance Jam"],
+    "content.events.tunnustusgala2026": ["Ida-Virumaa noorte tunnustusgala 2026", "Ida-Virumaa Youth Recognition Gala 2026", "Гала признания молодёжи Ида-Вирумаа 2026"],
+    "content.events.laager2026": ["Projektikirjutamise laager 2026", "Project writing camp 2026", "Лагерь по написанию проектов 2026"],
+    "content.events.streetDanceJam2025": ["Street Dance Jam 2025", "Street Dance Jam 2025", "Street Dance Jam 2025"],
+
+    "gala.status.completedText": [
+      "Ida-Virumaa noorte tunnustusgala 2026 toimus 17. oktoobril 2026 Jõhvi Kontserdimajas. Kandidaatide esitamine on lõppenud. See leht jääb alles sündmuse ajaloo osana.",
+      "The Ida-Virumaa Youth Recognition Gala 2026 took place on 17 October 2026 at Jõhvi Concert Hall. Nominations are closed. This page is kept as part of the event history.",
+      "Гала признания молодёжи Ида-Вирумаа 2026 состоялось 17 октября 2026 года в Йыхвиском концертном доме. Выдвижение кандидатов завершено. Эта страница сохранена как часть истории мероприятия."
+    ],
+    "gala.status.readSummary": ["Loe gala kokkuvõtet", "Read the gala summary", "Читать итоги гала"],
+    "gala.status.openAlbum": ["Vaata fotoalbumit", "View the photo album", "Смотреть фотоальбом"],
+
+    "partners.label": ["Koostöö", "Cooperation", "Сотрудничество"],
+    "partners.title": ["Partnerid ja toetajad", "Partners and supporters", "Партнёры и спонсоры"],
+    "partners.category.funder": ["Rahastaja", "Funder", "Финансирующая организация"],
+    "partners.category.sponsor": ["Sponsor", "Sponsor", "Спонсор"],
+    "partners.category.cooperation": ["Koostööpartner", "Cooperation partner", "Партнёр по сотрудничеству"],
+    "partners.category.supporter": ["Toetaja", "Supporter", "Сторонник"],
+    "partners.openWebsite": ["{{name}} koduleht (avaneb uues aknas)", "{{name}} website (opens in a new window)", "Сайт {{name}} (откроется в новом окне)"],
+    "partners.logoAlt": ["{{name}} logo", "{{name}} logo", "Логотип {{name}}"],
+
+    "news.ui.pinned": ["Esile tõstetud", "Pinned", "Закреплено"],
+    "news.ui.archiveLabel": ["Arhiiv", "Archive", "Архив"],
+    "news.ui.archiveAll": ["Kõik aastad", "All years", "Все годы"],
+    "news.ui.loadMore": ["Näita rohkem uudiseid", "Show more news", "Показать больше новостей"],
+    "news.ui.galleryTitle": ["Fotogalerii", "Photo gallery", "Фотогалерея"],
+    "news.ui.relatedProject": ["Seotud projekt", "Related project", "Связанный проект"],
+    "news.ui.relatedEvent": ["Seotud sündmus", "Related event", "Связанное мероприятие"],
+    "news.ui.openProject": ["Ava projekti leht", "Open the project page", "Открыть страницу проекта"],
+    "news.ui.eventCompletedTitle": ["Sündmus on toimunud", "This event has taken place", "Мероприятие уже состоялось"],
+    "news.ui.eventCompletedText": [
+      "See uudis avaldati enne sündmust. Registreerimine ja kandidaatide esitamine on suletud.",
+      "This article was published before the event. Registration and nominations are closed.",
+      "Эта новость была опубликована до мероприятия. Регистрация и выдвижение кандидатов закрыты."
+    ],
+    "news.ui.eventCancelledTitle": ["Sündmus on tühistatud", "This event has been cancelled", "Мероприятие отменено"],
+    "news.ui.readEventSummary": ["Loe kokkuvõtet", "Read the summary", "Читать итоги"],
+    "news.ui.openAlbum": ["Vaata fotoalbumit", "View the photo album", "Смотреть фотоальбом"],
+    "news.ui.draftPreview": [
+      "Eelvaade: see uudis on mustand ega ole avalikult nähtav.",
+      "Preview: this article is a draft and is not publicly visible.",
+      "Предпросмотр: эта новость является черновиком и не видна публично."
+    ],
+
+    "news.items.ida-virumaa-noorte-tunnustusgala-2026-toimus-edukalt": [
+      {
+        displayDate: "",
+        title: "Ida-Virumaa Noorte Tunnustusgala 2026 toimus edukalt",
+        excerpt: "17. oktoobril 2026 kogunesid Jõhvi Kontserdimajja Ida-Virumaa noored, noorte toetajad ja kogukonna esindajad, et tunnustada piirkonna aktiivseid, ettevõtlikke ja silmapaistvaid noori.",
+        imageAlt: "Ida-Virumaa Noorte Tunnustusgala 2026 Jõhvi Kontserdimajas",
+        content: [
+          "17. oktoobril 2026 toimus Jõhvi Kontserdimajas Ida-Virumaa Noorte Tunnustusgala. Pidulik õhtu tõi kokku noored, noorte toetajad, organisatsioonid ja kogukonna esindajad, et ühiselt märgata ja tunnustada piirkonna noorte saavutusi.",
+          "Gala eesmärk on tuua esile noori, kes on oma tegevuse, saavutuste või algatustega andnud positiivse panuse Ida-Virumaa ja kohaliku kogukonna arengusse, ning näidata inspireerivaid eeskujusid, mis julgustavad ka teisi noori oma ideid ellu viima.",
+          "Tunnustuskategooriad:",
+          "Tänavu tunnustati noori kaheteistkümnes kategoorias: aasta noormuusik, aasta noorvabatahtlik, aasta noorsportlane, aasta noorkunstnik, aasta noor visuaalne looja, aasta noortantsija, aasta noornäitleja, aasta noorjuht, aasta noor loodushoidja, aasta noor õppur, aasta noorte tegu ning aasta noor Euroopa väärtuste kandja.",
+          "Aitäh, noored:",
+          "Suur aitäh kõigile noortele, kes oma tegude, loovuse ja pühendumusega Ida-Virumaa elu rikastavad. Täname ka kõiki, kes võtsid aega kandidaatide esitamiseks ja aitasid meil märgata piirkonna silmapaistvaid noori.",
+          "Täname korraldusmeeskonda ja kõiki, kes aitasid gala ettevalmistamisel ja läbiviimisel kaasa.",
+          "Tunnustusgala ei oleks olnud võimalik ilma meie partnerite, toetajate ja rahastajate panuseta. Siiralt täname kõiki organisatsioone, kes Ida-Virumaa noorte tunnustamist toetasid.",
+          "Ida-Virumaa Noorte Tunnustusgala on MTÜ Noortealgatuste Tugi projekt. Soovime noorte märkamise ja tunnustamise traditsiooni jätkata ka edaspidi."
+        ]
+      },
+      {
+        displayDate: "",
+        title: "The Ida-Virumaa Youth Recognition Gala 2026 was a success",
+        excerpt: "On 17 October 2026, young people, their supporters and community representatives gathered at Jõhvi Concert Hall to recognise active, enterprising and outstanding young people of the region.",
+        imageAlt: "Ida-Virumaa Youth Recognition Gala 2026 at Jõhvi Concert Hall",
+        content: [
+          "On 17 October 2026, the Ida-Virumaa Youth Recognition Gala took place at Jõhvi Concert Hall. The festive evening brought together young people, youth supporters, organisations and community representatives to notice and celebrate the achievements of the region’s young people.",
+          "The aim of the gala is to highlight young people who have made a positive contribution to the development of Ida-Virumaa and their local community through their activities, achievements or initiatives, and to present inspiring role models who encourage other young people to put their ideas into action.",
+          "Recognition categories:",
+          "This year young people were recognised in twelve categories: young musician, young volunteer, young athlete, young artist, young visual creator, young dancer, young actor, young leader, young nature protector, young learner, youth deed of the year and young bearer of European values.",
+          "Thank you, young people:",
+          "A big thank you to all the young people who enrich life in Ida-Virumaa with their actions, creativity and dedication. We also thank everyone who took the time to nominate candidates and helped us notice the outstanding young people of the region.",
+          "We thank the organising team and everyone who helped to prepare and run the gala.",
+          "The gala would not have been possible without the contribution of our partners, supporters and funders. We sincerely thank all the organisations that supported the recognition of young people in Ida-Virumaa.",
+          "The Ida-Virumaa Youth Recognition Gala is a project of MTÜ Noortealgatuste Tugi. We hope to continue the tradition of noticing and recognising young people in the future."
+        ]
+      },
+      {
+        displayDate: "",
+        title: "Гала признания молодёжи Ида-Вирумаа 2026 прошло успешно",
+        excerpt: "17 октября 2026 года молодёжь, её сторонники и представители сообщества собрались в Йыхвиском концертном доме, чтобы отметить активных, предприимчивых и выдающихся молодых людей региона.",
+        imageAlt: "Гала признания молодёжи Ида-Вирумаа 2026 в Йыхвиском концертном доме",
+        content: [
+          "17 октября 2026 года в Йыхвиском концертном доме прошло Гала признания молодёжи Ида-Вирумаа. Торжественный вечер объединил молодёжь, сторонников молодёжи, организации и представителей сообщества, чтобы вместе отметить достижения молодых людей региона.",
+          "Цель гала — показать молодых людей, которые своей деятельностью, достижениями или инициативами внесли положительный вклад в развитие Ида-Вирумаа и местного сообщества, и представить вдохновляющие примеры, которые побуждают и других молодых людей воплощать свои идеи.",
+          "Номинации:",
+          "В этом году молодёжь отмечали в двенадцати номинациях: молодой музыкант, молодой волонтёр, молодой спортсмен, молодой художник, молодой визуальный автор, молодой танцор, молодой актёр, молодой лидер, молодой защитник природы, молодой учащийся, молодёжное дело года и молодой носитель европейских ценностей.",
+          "Спасибо, молодёжь:",
+          "Большое спасибо всем молодым людям, которые своими делами, творчеством и преданностью делу делают жизнь Ида-Вирумаа богаче. Мы также благодарим всех, кто нашёл время выдвинуть кандидатов и помог нам заметить выдающуюся молодёжь региона.",
+          "Благодарим организационную команду и всех, кто помогал в подготовке и проведении гала.",
+          "Гала не состоялось бы без вклада наших партнёров, спонсоров и финансирующих организаций. Искренне благодарим все организации, которые поддержали признание молодёжи Ида-Вирумаа.",
+          "Гала признания молодёжи Ида-Вирумаа — проект MTÜ Noortealgatuste Tugi. Мы хотим продолжать традицию замечать и отмечать молодых людей и в будущем."
+        ]
+      }
+    ],
+
     /* Translation catalogue ends here. */
   };
 

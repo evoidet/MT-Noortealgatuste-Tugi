@@ -293,6 +293,24 @@ try {
       );
     }
 
+    if (item.galleryFolder !== undefined) {
+      const galleryTarget = localTarget(item.galleryFolder);
+      if (!galleryTarget || !isInsideDirectory(galleryTarget, newsAssetsDirectory)) {
+        report(newsDataFile, `${itemLabel} galleryFolder must be a folder inside assets/news`);
+      }
+    }
+
+    if (item.eventId !== undefined && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(String(item.eventId))) {
+      report(newsDataFile, `${itemLabel} has an invalid eventId`);
+    }
+
+    // Drafts may wait for their photographs. The cover becomes mandatory
+    // as soon as the article is published, so a draft can never go live
+    // with a missing or broken cover image.
+    if (item.published !== true) {
+      continue;
+    }
+
     const imageTarget = localTarget(item.image);
 
     if (!imageTarget || !isInsideDirectory(imageTarget, newsAssetsDirectory)) {
@@ -563,6 +581,20 @@ const sourceFiles = fs
   .readdirSync(root)
   .filter((name) => /\.(?:css|js)$/i.test(name));
 
+// Photos of draft articles may be added later; their paths are allowed to be
+// missing until the article is published (checked in the news loop above).
+let draftNewsAssets = new Set();
+try {
+  draftNewsAssets = new Set(
+    loadNewsItems(fs.readFileSync(path.join(root, newsDataFile), "utf8"))
+      .filter((item) => item.published !== true)
+      .flatMap((item) => [item.image, item.originalImage])
+      .filter(Boolean),
+  );
+} catch {
+  // The news loop above already reported an unreadable catalogue.
+}
+
 for (const file of sourceFiles) {
   const source = fs.readFileSync(path.join(root, file), "utf8");
 
@@ -576,7 +608,11 @@ for (const file of sourceFiles) {
     const reference = match[1] || match[2];
     const target = localTarget(reference);
 
-    if (target && !fs.existsSync(target)) {
+    if (
+      target &&
+      !fs.existsSync(target) &&
+      !(file === newsDataFile && draftNewsAssets.has(reference))
+    ) {
       report(file, `missing asset "${reference}"`);
     }
   }

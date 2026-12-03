@@ -40,9 +40,11 @@
       }).format(date);
     };
 
+    // Same ordering as the news page: pinned first, then newest first.
+    // The first featured article becomes the large home card.
     const sortItems = (items) => [...items].sort((a, b) => {
-      if (Boolean(a.featured) !== Boolean(b.featured)) {
-        return Number(Boolean(b.featured)) - Number(Boolean(a.featured));
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) {
+        return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
       }
 
       return String(b.date || "").localeCompare(String(a.date || ""));
@@ -57,7 +59,10 @@
     );
 
     /* Kui päris uudiseid on alla kolme, täidame ülejäänud kohad näidistega. */
-    const items = [...realItems];
+    const highlighted = realItems.find((item) => item.featured);
+    const items = highlighted
+      ? [highlighted, ...realItems.filter((item) => item !== highlighted)]
+      : [...realItems];
 
     placeholderItems.forEach((item) => {
       if (items.length >= 3) return;
@@ -79,16 +84,16 @@
       return;
     }
 
-    const articleUrl = (item) => (
-      `/uudised.html?id=${encodeURIComponent(item.id)}` +
-      (
-        (window.I18N?.getLanguage() || "et") === "et"
-          ? ""
-          : `&lang=${encodeURIComponent(
-              window.I18N?.getLanguage() || "et"
-            )}`
-      )
-    );
+    // Production uses the generated /uudised/<id> pages; local servers use ?id=.
+    const localHost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname);
+    const articleUrl = (item) => {
+      const language = window.I18N?.getLanguage() || "et";
+      const path = localHost
+        ? `/uudised.html?id=${encodeURIComponent(item.id)}`
+        : `/uudised/${encodeURIComponent(item.id)}`;
+      if (language === "et") return path;
+      return `${path}${path.includes("?") ? "&" : "?"}lang=${encodeURIComponent(language)}`;
+    };
 
     const authorHtml = (item) => {
       const author = typeof item.author === "string" ? item.author.trim() : "";

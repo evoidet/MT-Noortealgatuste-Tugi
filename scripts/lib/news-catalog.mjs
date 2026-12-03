@@ -374,7 +374,7 @@ export function mergeTranslationPayload(
   return nextValues;
 }
 
-function findMatchingArrayEnd(source, startIndex) {
+export function findMatchingArrayEnd(source, startIndex) {
   let depth = 0;
   let quote = null;
   let escaped = false;
