@@ -194,7 +194,7 @@ test("generated document and every original attachment are archived once with st
     { itemKey: "attachment:first", filename: "receipt.pdf" },
     { itemKey: "attachment:second", filename: "receipt (2).pdf" }
   ]);
-  assert.match(drive.folders[0].name, /^2026-09-05 — Kuulaaruanne — Andrei — 60a25fad$/);
+  assert.match(drive.folders[0].name, /^2026-09-05 — Kuluaruanne — Andrei — 60a25fad$/);
 });
 
 test("Google client uses files.create requestBody and a fresh binary media stream", async () => {

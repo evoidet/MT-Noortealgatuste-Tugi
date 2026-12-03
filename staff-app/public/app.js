@@ -148,6 +148,10 @@ function canReviewType(type) {
   return hasAnyPermission(`${type}:review`);
 }
 
+function canManageContent() {
+  return hasAnyPermission("content:manage");
+}
+
 function canAudit() {
   return hasAnyPermission("audit:read", "admin:audit") || role() === "admin";
 }
@@ -184,6 +188,12 @@ function configureAuthenticatedShell() {
   });
 
   document.querySelectorAll('[data-financial-access]').forEach(element => { element.hidden = !state.session?.financialAccess; });
+  document.querySelectorAll('[data-requires="content"]').forEach((element) => {
+    element.hidden = !canManageContent();
+  });
+  document.querySelectorAll("[data-nav-group]").forEach((group) => {
+    group.hidden = ![...group.querySelectorAll("button")].some((button) => !button.hidden);
+  });
   void refreshReviewBadge();
 }
 
@@ -707,6 +717,14 @@ async function navigate(view, options = {}) {
     const { mountFinancial } = await import('./financial.js');
     if (state.view !== "financial") return;
     await mountFinancial(elements.viewRoot, { kind: state.financialKind });
+  } else if (view === "partners" || view === "media") {
+    if (!canManageContent()) {
+      showToast("staff.errors.forbidden", "error");
+      return;
+    }
+    const { mountContent } = await import("./content.js");
+    if (state.view !== view) return;
+    await mountContent(elements.viewRoot, { view });
   } else if (view === "mine") {
     await renderList("mine", options.type || "");
   } else if (view === "review") {
@@ -1337,6 +1355,69 @@ function newsForm(data) {
         ${checkboxField({ id: "newsFeatured", label: "staff.news.featured", checked: Boolean(data.featured), hint: "staff.news.featuredHint" })}
       </div>
     </section>
+    ${newsPublishingSection(data)}
+  `;
+}
+
+// ISO timestamp <-> value of an <input type="datetime-local"> in local time.
+function isoToLocalInput(value) {
+  const time = Date.parse(value || "");
+  if (!Number.isFinite(time)) return "";
+  const date = new Date(time);
+  const pad = (number) => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function localInputToIso(value) {
+  const time = Date.parse(value || "");
+  return value && Number.isFinite(time) ? new Date(time).toISOString() : "";
+}
+
+// Optional placement, relations, call-to-action and social metadata. Every
+// field may stay empty; the public article hides sections without content.
+function newsPublishingSection(data) {
+  const cta = data.cta || {};
+  const projects = state.session?.expensePolicy?.projects || [];
+  return `
+    <section class="staff-form-section">
+      <div class="staff-form-section-heading">
+        <span>05</span>
+        <div>
+          <h2>${escapeHtml(t("staff.news.publishingSection"))}</h2>
+          <p>${escapeHtml(t("staff.news.publishingSectionText"))}</p>
+        </div>
+      </div>
+      <div class="staff-form-grid">
+        ${checkboxField({ id: "newsPinned", label: "staff.news.pinned", checked: Boolean(data.pinned), hint: "staff.news.pinnedHint" })}
+        ${field({ id: "newsPublishAt", label: "staff.news.publishAt", value: isoToLocalInput(data.publishAt), type: "datetime-local", hint: "staff.news.publishAtHint" })}
+        ${field({ id: "newsEventId", label: "staff.news.eventId", value: data.eventId, placeholder: "staff.news.eventIdPlaceholder", hint: "staff.news.eventIdHint" })}
+        ${selectField({
+          id: "newsProjectCode",
+          label: "staff.news.projectCode",
+          value: data.projectCode || "",
+          options: [
+            { value: "", labelText: t("staff.news.projectCodeNone") },
+            ...projects.map((project) => ({ value: project.code, labelText: project.label || project.code }))
+          ]
+        })}
+        ${field({ id: "newsRelatedIds", label: "staff.news.relatedIds", value: (data.relatedIds || []).join(", "), wide: true, hint: "staff.news.relatedIdsHint" })}
+        ${field({ id: "newsCtaLabel", label: "staff.news.ctaLabel", value: cta.label, maxLength: 80 })}
+        ${field({ id: "newsCtaUrl", label: "staff.news.ctaUrl", value: cta.url, inputmode: "url", placeholder: "staff.news.ctaUrlPlaceholder" })}
+        ${selectField({
+          id: "newsCtaKind",
+          label: "staff.news.ctaKind",
+          value: cta.kind || "link",
+          options: [
+            { value: "link", label: "staff.news.ctaKindLink" },
+            { value: "registration", label: "staff.news.ctaKindRegistration" }
+          ],
+          hint: "staff.news.ctaKindHint"
+        })}
+        ${field({ id: "newsSeoTitle", label: "staff.news.seoTitle", value: data.seoTitle, maxLength: 90, wide: true })}
+        ${field({ id: "newsSeoDescription", label: "staff.news.seoDescription", value: data.seoDescription, type: "textarea", rows: 3, maxLength: 300, wide: true })}
+        ${field({ id: "newsOgImage", label: "staff.news.ogImage", value: data.ogImage, inputmode: "url", wide: true, hint: "staff.news.ogImageHint" })}
+      </div>
+    </section>
   `;
 }
 
@@ -1801,6 +1882,17 @@ function collectNewsData() {
     imagePosition: inputValue("newsImagePosition") || "center center",
     imageFit: inputValue("newsImageFit") || "cover",
     featured: Boolean(document.getElementById("newsFeatured")?.checked),
+    pinned: Boolean(document.getElementById("newsPinned")?.checked),
+    publishAt: localInputToIso(inputValue("newsPublishAt")),
+    eventId: inputValue("newsEventId").toLowerCase(),
+    projectCode: inputValue("newsProjectCode"),
+    relatedIds: inputValue("newsRelatedIds").split(/[\s,]+/).map((value) => value.trim().toLowerCase()).filter(Boolean).slice(0, 3),
+    ...(inputValue("newsCtaLabel") || inputValue("newsCtaUrl") ? { cta: {
+      label: inputValue("newsCtaLabel"), url: inputValue("newsCtaUrl"), kind: inputValue("newsCtaKind") || "link"
+    } } : {}),
+    seoTitle: inputValue("newsSeoTitle"),
+    seoDescription: inputValue("newsSeoDescription"),
+    ogImage: inputValue("newsOgImage"),
     placeholder: false,
     published: false
   };
@@ -2567,9 +2659,49 @@ function detailActions(record, scope) {
           <span aria-hidden="true">✎</span><span>${escapeHtml(t("staff.detail.edit"))}</span>
         </button>
       ` : ""}
+      ${newsManagementActions(record, scope)}
       ${documentAction}
     </div>
   `;
+}
+
+// Published news can be withdrawn (it returns to draft and leaves the public
+// site); drafts can be deleted. The server re-checks ownership/permissions.
+function newsManagementActions(record, scope) {
+  if (record.type !== "news") return "";
+  const canManage = scope === "mine" || hasAnyPermission("news:unpublish:all");
+  if (!canManage) return "";
+  const status = String(record.status || "").toLowerCase();
+  const id = escapeHtml(record.id);
+  if (status === "published") {
+    return `<button class="staff-button staff-button--warning" type="button" data-action="unpublish-news" data-id="${id}">
+      <span aria-hidden="true">↧</span><span>${escapeHtml(t("staff.news.unpublish"))}</span></button>`;
+  }
+  if (isEditableStatus(status)) {
+    return `<button class="staff-button staff-button--danger" type="button" data-action="delete-news" data-id="${id}">
+      <span aria-hidden="true">✕</span><span>${escapeHtml(t("staff.news.delete"))}</span></button>`;
+  }
+  return "";
+}
+
+async function manageNews(button, kind) {
+  const id = button.dataset.id;
+  if (!id || !window.confirm(t(kind === "unpublish" ? "staff.news.unpublishConfirm" : "staff.news.deleteConfirm"))) return;
+  button.disabled = true;
+  try {
+    if (kind === "unpublish") {
+      await api.unpublishSubmission(id);
+      showToast("staff.news.unpublished", "success");
+      await renderDetail(id, state.listScope === "review" ? "review" : "mine");
+    } else {
+      await api.deleteSubmission(id);
+      showToast("staff.news.deleted", "success");
+      await navigate("mine", { type: "news" });
+    }
+  } catch (error) {
+    button.disabled = false;
+    handleError(error);
+  }
 }
 
 function creatorName(record) {
@@ -3167,6 +3299,11 @@ async function handleAction(button) {
 
   if (action === "move-link") {
     moveNewsLink(button);
+    return;
+  }
+
+  if (action === "unpublish-news" || action === "delete-news") {
+    await manageNews(button, action === "unpublish-news" ? "unpublish" : "delete");
     return;
   }
 

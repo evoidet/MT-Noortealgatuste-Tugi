@@ -1,4 +1,5 @@
 import { financialRepository } from "./financial-repository.js";
+import { contentRepository } from "./content-repository.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -231,6 +232,7 @@ export function openDatabase(storageDatabaseUrl, options = {}) {
 
   const database = {
     ...financialRepository(pool, transaction),
+    ...contentRepository(pool, transaction),
     raw: pool,
     rawLocks: lockPool,
 

@@ -104,6 +104,23 @@ const newsFields = z.object({
   imagePosition: z.string().trim().max(60).regex(imagePositionPattern).optional().default("center center"),
   imageFit: z.enum(["cover", "contain"]).optional().default("cover"),
   featured: z.boolean().optional().default(false),
+  // Functional update 1.0: list placement, scheduling, relations, CTA and SEO.
+  pinned: z.boolean().optional().default(false),
+  publishAt: z.union([
+    z.string().trim().max(40).refine((value) => Number.isFinite(Date.parse(value)), "Vigane avaldamisaeg."),
+    z.literal("")
+  ]).optional().default(""),
+  eventId: z.union([z.string().trim().max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), z.literal("")]).optional().default(""),
+  projectCode: z.union([z.string().trim().toUpperCase().regex(/^[A-Z]\d{2}$/), z.literal("")]).optional().default(""),
+  relatedIds: z.array(z.string().trim().max(180).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)).max(3).optional().default([]),
+  cta: z.object({
+    label: z.string().trim().max(80),
+    url: z.string().trim().max(2_048),
+    kind: z.enum(["link", "registration"]).optional().default("link")
+  }).strict().optional(),
+  seoTitle: optionalText(90),
+  seoDescription: optionalText(300),
+  ogImage: optionalText(2_048),
   placeholder: z.literal(false).optional().default(false),
   published: z.literal(false).optional().default(false),
   publicationPending: z.boolean().optional().default(false),
@@ -265,6 +282,15 @@ function ensureFinal(type, data, options = {}) {
         issues.push({ path: `links.${index}.url`, code: "custom", message: newsUrlValidationMessages.linkUrl });
       }
     });
+    if (data.cta && (data.cta.label || data.cta.url)) {
+      if (!data.cta.label) issues.push({ path: "cta.label", code: "required", message: newsUrlValidationMessages.linkLabel });
+      if (!data.cta.url || !isSafeExternalUrl(data.cta.url)) {
+        issues.push({ path: "cta.url", code: "custom", message: newsUrlValidationMessages.linkUrl });
+      }
+    }
+    if (data.ogImage && !isSafePublicImageUrl(data.ogImage)) {
+      issues.push({ path: "ogImage", code: "custom", message: newsUrlValidationMessages.image });
+    }
     if (issues.length) {
       throw Object.assign(new Error("Submission data is invalid."), { code: "VALIDATION_ERROR", issues });
     }

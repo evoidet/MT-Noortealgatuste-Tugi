@@ -74,7 +74,7 @@ export function loadNewsItems(source) {
     timeout: 1_000
   });
 
-  const items = sandbox.window.NEWS_ITEMS;
+  const items = sandbox.window.NEWS_CATALOGUE || sandbox.window.NEWS_ITEMS;
 
   if (!Array.isArray(items)) {
     throw new Error("news-data.js did not expose NEWS_ITEMS.");
@@ -374,7 +374,7 @@ export function mergeTranslationPayload(
   return nextValues;
 }
 
-function findMatchingArrayEnd(source, startIndex) {
+export function findMatchingArrayEnd(source, startIndex) {
   let depth = 0;
   let quote = null;
   let escaped = false;

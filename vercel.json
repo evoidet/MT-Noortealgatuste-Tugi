@@ -19,6 +19,10 @@
       "destination": "/uudised.html"
     },
     {
+      "source": "/uudised/:slug([a-z0-9-]+)",
+      "destination": "/uudised/:slug.html"
+    },
+    {
       "source": "/api/staff",
       "destination": "/api"
     },
@@ -92,6 +96,15 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/(published-partners|news-galleries).json",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, s-maxage=60, stale-while-revalidate=300"
         }
       ]
     },

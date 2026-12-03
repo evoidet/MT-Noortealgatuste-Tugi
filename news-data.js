@@ -16,6 +16,22 @@
      (minimum size: 1200 x 750).
    - `imageFit: "contain"` is reserved for intentional portrait posters.
    - `originalImage` may keep any aspect ratio and is shown inside the article.
+
+   Optional article fields (functional update 1.0):
+   - `pinned`        keeps the article at the top of the list;
+   - `featured`      shows the article as the large highlight card;
+   - `publishAt`     ISO date-time; the article stays hidden until then;
+   - `eventId`       links the article to an event in site-content.js, whose
+                     lifecycle status hides outdated registration buttons;
+   - `projectCode`   links the article to a project (G01, L01, ...);
+   - `relatedIds`    explicit related article IDs;
+   - `galleryFolder` folder under assets/news whose photos the build
+                     publishes as the article gallery (news-galleries.json);
+   - `cta`           { label, url } primary call-to-action button;
+   - `seoTitle`, `seoDescription`, `ogImage` optional social metadata.
+
+   Drafts (`published: false`) are removed from the production build and
+   can only be previewed locally with ?id=<id>&preview=1.
    ========================================================= */
 
 (function (windowObject) {
@@ -40,9 +56,31 @@
       date: "2026-06-28",
       image: "/assets/news/tunnustusgala/tunnustusgala-2026.webp",
       imagePosition: "center center",
-      featured: true,
+      // The original announcement stays in the archive. The event status in
+      // site-content.js marks it as completed and removes the nomination link.
+      eventId: "tunnustusgala-2026",
+      projectCode: "G01",
+      relatedIds: ["ida-virumaa-noorte-tunnustusgala-2026-toimus-edukalt"],
+      featured: false,
       placeholder: false,
       published: true
+    },
+    {
+      // DRAFT: publish only after the text, cover photo and album link have
+      // been reviewed. Steps: FUNCTIONAL-UPDATE-1.0.md, section 13.
+      id: "ida-virumaa-noorte-tunnustusgala-2026-toimus-edukalt",
+      category: "events",
+      // Set the publication date when publishing.
+      date: "2026-12-03",
+      image: "/assets/news/tunnustusgala-2026-kokkuvote/kaanepilt.jpg",
+      imagePosition: "center center",
+      galleryFolder: "/assets/news/tunnustusgala-2026-kokkuvote/galerii",
+      eventId: "tunnustusgala-2026",
+      projectCode: "G01",
+      relatedIds: ["ida-virumaa-noorte-tunnustusgala-toimub-taas"],
+      featured: true,
+      placeholder: false,
+      published: false
     },
     {
       id: "projektikirjutamise-laager-toimub-esmakordselt",
@@ -91,8 +129,34 @@
   // entries above and staff-published entries in published-news.json are both
   // deployed from main; PostgreSQL is not queried for article content.
   windowObject.NEWS_LOAD_STATUS = "unavailable";
+  // publishAt (ISO date-time) hides an article until that moment. This is a
+  // visibility schedule for a static site: the text is already deployed, so
+  // it must not be used for confidential or embargoed content.
+  const isVisibleNow = function (item) {
+    if (!item || !item.publishAt) return true;
+    const at = Date.parse(item.publishAt);
+    return !Number.isFinite(at) || at <= Date.now();
+  };
+  // Build tools and the staff app read the complete catalogue (drafts
+  // included) so draft slugs stay reserved. Pages only see NEWS_ITEMS.
+  windowObject.NEWS_CATALOGUE = items;
+  const inBrowser = Boolean(windowObject.location) && typeof URLSearchParams === "function";
+  const searchParams = inBrowser ? new URLSearchParams(windowObject.location.search || "") : null;
+  const pathArticleId = (String(windowObject.location?.pathname || "")
+    .match(/^\/uudised\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\.html)?\/?$/) || [])[1] || "";
+  const requestedArticleId = searchParams?.get("id") || pathArticleId;
+  // Draft preview works only on a local development server, never in production.
+  const localPreview = searchParams?.get("preview") === "1" &&
+    /^(localhost|127\.0\.0\.1|\[::1\])$/.test(String(windowObject.location?.hostname || ""));
+  windowObject.NEWS_ARTICLE_ID = requestedArticleId;
+  windowObject.NEWS_PREVIEW = Boolean(localPreview);
+  windowObject.NEWS_ITEMS = windowObject.NEWS_ITEMS.filter(function (item) {
+    if (localPreview && item.id === requestedArticleId) return true;
+    return item.published === true && isVisibleNow(item);
+  });
+
   const isPublishedArticle = function (item) {
-    return item && item.published === true && typeof item.id === "string" && item.id.trim() &&
+    return item && item.published === true && isVisibleNow(item) && typeof item.id === "string" && item.id.trim() &&
       typeof item.title === "string" && item.title.trim() && Array.isArray(item.content) &&
       item.content.some(function (paragraph) { return typeof paragraph === "string" && paragraph.trim(); });
   };
@@ -144,7 +208,7 @@
         windowObject.NEWS_LOAD_STATUS = "unavailable";
       }
 
-      const articleId = new URLSearchParams(windowObject.location?.search || "").get("id");
+      const articleId = requestedArticleId;
       if (!articleId) return;
       windowObject.NEWS_ARTICLE_STATUS = windowObject.NEWS_ITEMS.some(function (item) {
         return item.id === articleId;

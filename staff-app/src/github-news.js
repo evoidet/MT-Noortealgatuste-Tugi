@@ -169,7 +169,90 @@ export function createGitHubNewsPublisher(config, {
     throw new GitHubNewsError("GITHUB_CONFLICT", "The news catalogue changed repeatedly. Please retry.", { status: 409 });
   }
 
-  return Object.freeze({ publish, readCatalogue, path: NEWS_CONTENT_PATH, branch, repository });
+  // Unpublishing removes one article from the public catalogue. Removing an
+  // article that is already absent is a successful no-op, so retries are safe.
+  async function remove(submissionId, { title = "" } = {}) {
+    for (let attempt = 1; attempt <= MAX_COMMIT_ATTEMPTS; attempt += 1) {
+      const current = await readCatalogue();
+      const items = current.items.filter((item) => item.submissionId !== submissionId);
+      if (items.length === current.items.length) {
+        return { removed: false, unchanged: true, path: NEWS_CONTENT_PATH };
+      }
+      const message = `Unpublish news: ${title || submissionId}`.slice(0, 250);
+      const { response, payload } = await request(contentUrl, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message, branch, content: encodeContent(canonicalJson(items)),
+          ...(current.sha ? { sha: current.sha } : {}) })
+      });
+      if (response.ok && payload?.commit?.sha) {
+        return { removed: true, unchanged: false, path: NEWS_CONTENT_PATH, commitSha: payload.commit.sha };
+      }
+      if ([409, 422].includes(response.status) && attempt < MAX_COMMIT_ATTEMPTS) continue;
+      throw new GitHubNewsError(safeResponseCode(response.status), safeResponseMessage(response.status),
+        { status: response.status >= 400 && response.status < 500 ? 502 : 503 });
+    }
+    throw new GitHubNewsError("GITHUB_CONFLICT", "The news catalogue changed repeatedly. Please retry.", { status: 409 });
+  }
+
+  return Object.freeze({ publish, remove, readCatalogue, path: NEWS_CONTENT_PATH, branch, repository });
+}
+
+/**
+ * Writes one generated public JSON file (e.g. published-partners.json) to the
+ * configured branch through the GitHub Contents API. Vercel redeploys on commit.
+ */
+export function createGitHubFilePublisher(config, path, { fetchImpl = globalThis.fetch } = {}) {
+  if (!/^[a-z0-9-]+\.json$/.test(path)) throw new TypeError("Only root-level JSON files can be published.");
+  const repository = String(config.githubRepository || "");
+  const branch = String(config.githubBranch || "main");
+  const apiBase = String(config.githubApiUrl || "https://api.github.com").replace(/\/$/, "");
+  const contentUrl = `${apiBase}/repos/${repository}/contents/${path}`;
+  const headers = Object.freeze({
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${String(config.githubToken || "")}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "noortetugi-content-publisher"
+  });
+
+  async function request(url, options = {}) {
+    let response;
+    try {
+      response = await fetchImpl(url, { ...options, headers: { ...headers, ...(options.headers || {}) },
+        signal: AbortSignal.timeout(15_000) });
+    } catch (cause) {
+      throw new GitHubNewsError("GITHUB_NETWORK_ERROR", "GitHub could not be reached. Please retry.", { cause });
+    }
+    let payload = null;
+    try { payload = await response.json(); } catch { payload = null; }
+    return { response, payload };
+  }
+
+  async function write(content, message) {
+    for (let attempt = 1; attempt <= MAX_COMMIT_ATTEMPTS; attempt += 1) {
+      const { response: current, payload: existing } = await request(`${contentUrl}?ref=${encodeURIComponent(branch)}`, { method: "GET" });
+      if (!current.ok && current.status !== 404) {
+        throw new GitHubNewsError(safeResponseCode(current.status), safeResponseMessage(current.status),
+          { status: current.status >= 400 && current.status < 500 ? 502 : 503 });
+      }
+      const sha = current.ok && typeof existing?.sha === "string" ? existing.sha : null;
+      if (sha && typeof existing.content === "string" && decodeContent(existing.content) === content) {
+        return { unchanged: true, path };
+      }
+      const { response, payload } = await request(contentUrl, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: message.slice(0, 250), branch, content: encodeContent(content), ...(sha ? { sha } : {}) })
+      });
+      if (response.ok && payload?.commit?.sha) return { unchanged: false, path, commitSha: payload.commit.sha };
+      if ([409, 422].includes(response.status) && attempt < MAX_COMMIT_ATTEMPTS) continue;
+      throw new GitHubNewsError(safeResponseCode(response.status), safeResponseMessage(response.status),
+        { status: response.status >= 400 && response.status < 500 ? 502 : 503 });
+    }
+    throw new GitHubNewsError("GITHUB_CONFLICT", "The file changed repeatedly. Please retry.", { status: 409 });
+  }
+
+  return Object.freeze({ write, path, branch, repository });
 }
 
 export const __githubNewsTestUtils = Object.freeze({ parseCatalogue, upsertArticle, canonicalJson });
