@@ -2,22 +2,29 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { resolve, extname, sep } from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const root = resolve(process.argv[2] || '.');
+// Site root: an explicit argument only when it really is the site (other
+// browser suites are run with the Playwright path as their argument).
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+const root = resolve(process.argv[2] && existsSync(resolve(process.argv[2], 'index.html')) ? process.argv[2] : repoRoot);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.avif': 'image/avif', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   const file = resolve(root, '.' + (path === '/' ? '/index.html' : path));
   if (!file.startsWith(root + sep) || !types[extname(file)] || /(?:^|\/)\.|secret|credential|staff-app/i.test(path)) return res.writeHead(404).end();
-  try { res.writeHead(200, { 'Content-Type': types[extname(file)] }).end(await readFile(file)); }
-  catch { res.writeHead(404).end(); }
+  // Read first: a missing file must answer 404, not crash after headers were sent.
+  let body;
+  try { body = await readFile(file); } catch { return res.writeHead(404).end(); }
+  res.writeHead(200, { 'Content-Type': types[extname(file)] }).end(body);
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true });
-const output = resolve('staff-app/private/generated/gallery-review');
+const output = resolve(repoRoot, 'staff-app/private/generated/gallery-review');
 await mkdir(output, { recursive: true });
 try {
   for (const width of [1440, 768, 390]) {
