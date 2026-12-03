@@ -2,6 +2,21 @@ import PizZip from 'pizzip';
 import nodemailer from "nodemailer";
 import { DOCX_MIME, financialFileStem } from "./financial-docx.js";
 export const INVOICE_COPY_EMAIL = 'egor.stepanov@noortetugi.ee';
+export const EXPENSE_COPY_EMAILS = Object.freeze([
+  "egor.stepanov@noortetugi.ee",
+  "mihhail.komarov@noortetugi.ee"
+]);
+
+function uniqueMailboxes(values, excluded = []) {
+  const blocked = new Set(excluded.map((value) => String(value || "").trim().toLowerCase()));
+  const result = [];
+  for (const value of values) {
+    const email = String(value || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || blocked.has(email) || result.includes(email)) continue;
+    result.push(email);
+  }
+  return result;
+}
 
 function cleanHeader(value, fallback = "") {
   return String(value ?? fallback)
@@ -145,10 +160,19 @@ export function createMailService(config, overrides = {}) {
       const subject = `Uus kuluaruanne — ${submitter} — ${project}`;
       const submittedAt = cleanLine(submission?.submittedAt || submission?.updatedAt);
       const mailAttachments = normalizedAttachments(attachments);
+      const copies = uniqueMailboxes([
+        data.email,
+        submission?.creatorEmail,
+        ...EXPENSE_COPY_EMAILS
+      ], [config.financeNotificationEmail]);
 
       return transport.sendMail({
         from: config.mailFrom,
         to: config.financeNotificationEmail,
+        cc: copies.length ? copies : undefined,
+        replyTo: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(data.email || "").trim())
+          ? String(data.email).trim().toLowerCase()
+          : submission?.creatorEmail,
         messageId: expenseMessageId(submission, config.financeNotificationEmail),
         subject,
         disableFileAccess: true,
@@ -165,6 +189,10 @@ export function createMailService(config, overrides = {}) {
           `Esitamise aeg: ${submittedAt}`,
           `Turvaline kontrollimise link: ${cleanLine(reviewUrl)}`,
           "",
+          "Komplekt on lisatud ZIP-arhiivina. Arhiivis on aruanne, kuludokumendid, maksekinnitused ja allkirjastamise juhend.",
+          "Kui allkirjastatud konteinerit veel ei lisatud, avage arhiiv, allkirjastage .asice DigiDoc4-s ning saatke see aadressile finance@noortetugi.ee.",
+          "Koopia: egor.stepanov@noortetugi.ee ja mihhail.komarov@noortetugi.ee.",
+          "",
           "Link nõuab Google Workspace'i sisselogimist ja finants- või administraatoriõigust.",
           `Manuseid: ${mailAttachments.length}`
         ].join("\n"),
@@ -179,5 +207,6 @@ export const __mailTestUtils = Object.freeze({
   cleanLine,
   expenseMessageId,
   formatAmount,
-  normalizedAttachments
+  normalizedAttachments,
+  uniqueMailboxes
 });

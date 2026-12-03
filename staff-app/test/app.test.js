@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import request from "supertest";
+import PizZip from "pizzip";
 import { createStaffApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { DOCX_CONTENT_TYPE, DocumentValidationError } from "../src/documents.js";
@@ -418,14 +419,16 @@ test("successful expense submission without an OpenAI key sends generated and up
     contentType,
     size: content.length,
   })), [
-    { filename: "kuluaruanne_ka-60a25fad_maasikas_mari.pdf", contentType: "application/pdf",
+    { filename: "kuluaruanne_ka-60a25fad_maasikas_mari.zip", contentType: "application/zip",
       size: sent.attachments[0].content.length },
-    { filename: "kuluaruanne-KA-TEST.docx", contentType: DOCX_CONTENT_TYPE, size: 18 },
-    // Standard names (report id, role, original name); contents unchanged.
-    { filename: "ka-60a25fad_lisa_tsekk.pdf", contentType: "application/pdf", size: 26 },
-    { filename: "ka-60a25fad_lisa_selgitus.png", contentType: "image/png", size: 29 },
   ]);
-  assert.equal(sent.attachments[0].content.subarray(0, 5).toString(), "%PDF-");
+  const zip = new PizZip(sent.attachments[0].content);
+  assert.ok(zip.file(/kuluaruanne_ka-60a25fad_maasikas_mari\.pdf$/).length === 1);
+  assert.ok(zip.file(/kuluaruanne-KA-TEST\.docx$/).length === 1);
+  assert.ok(zip.file(/ka-60a25fad_lisa_tsekk\.pdf$/).length === 1);
+  assert.ok(zip.file(/ka-60a25fad_lisa_selgitus\.png$/).length === 1);
+  assert.ok(zip.file(/kuluaruanne_ka-60a25fad_maasikas_mari\.asice$/).length === 1);
+  assert.match(zip.file(/JUHEND\.txt$/)[0].asText(), /finance@noortetugi\.ee/);
   assert.ok(database.operations.indexOf("document") < database.operations.indexOf("mail"));
   assert.ok(database.operations.indexOf("blob:attachment-primary") < database.operations.indexOf("mail"));
   assert.ok(database.operations.indexOf("mail") < database.operations.indexOf("status"));
@@ -484,8 +487,14 @@ test("Drive and email run independently with the complete package and retry does
   ]);
   assert.ok(archives[0].files.every(({ content }) => Buffer.isBuffer(content)));
   assert.ok(mailedAttachments.every(({ content }) => Buffer.isBuffer(content)));
-  assert.notStrictEqual(archives[0].files[0].content, mailedAttachments[0].content);
-  assert.deepEqual(archives[0].files[0].content, mailedAttachments[0].content);
+  assert.equal(mailedAttachments.length, 1);
+  assert.equal(mailedAttachments[0].contentType, "application/zip");
+  const zip = new PizZip(mailedAttachments[0].content);
+  for (const { filename, content } of archives[0].files) {
+    const entry = zip.file(new RegExp(`${filename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))[0];
+    assert.ok(entry, `${filename} must be present in the mailed package`);
+    assert.deepEqual(entry.asNodeBuffer(), content);
+  }
   assert.ok(database.operations.includes("drive-state:complete"));
 });
 
@@ -816,6 +825,37 @@ test("manual expense AI returns a suggestion without mutating the saved draft", 
   assert.equal(database.operations.includes("audit:AI_TEXT_IMPROVED"), true);
 });
 
+test("expense document AI is owner-only, review-only and links suggestions to stored evidence", async () => {
+  const config = testConfig();
+  const database = expenseRouteDatabase();
+  const seen = [];
+  const { app } = createStaffApp({
+    config,
+    database,
+    aiAssistant: {
+      available: true,
+      async extractExpenseDocuments(files) {
+        seen.push(files.map(({ name, mimeType, buffer }) => ({ name, mimeType, text: buffer.toString() })));
+        return { items: [{ date: "2026-08-28", documentNumber: "TSEKK-1", vendor: "Näide OÜ",
+          description: "Materjalid", amount: 12.35, sourceFile: "tsekk.pdf", evidenceType: "receipt" }], warnings: [] };
+      }
+    },
+    privateAttachmentReader: async () => ({ buffer: Buffer.from("%PDF-private") }),
+    mailService
+  });
+  const cookie = `${config.cookieName}=test-session-token`;
+  const session = await request(app).get("/api/staff/session").set("Cookie", cookie);
+  const response = await request(app)
+    .post(`/api/staff/submissions/${database.current.id}/ai-extract-expense`)
+    .set("Cookie", cookie).set("X-CSRF-Token", session.body.csrfToken).send({});
+  assert.equal(response.status, 200);
+  assert.equal(response.body.humanReviewRequired, true);
+  assert.equal(response.body.items[0].sourceAttachmentId, "attachment-primary");
+  assert.deepEqual(seen, [[{ name: "tsekk.pdf", mimeType: "application/pdf", text: "%PDF-private" }]]);
+  assert.equal(database.current.data.items[0].description, "Töötoa materjalid");
+  assert.equal(database.operations.includes("audit:AI_EXPENSE_DOCUMENTS_EXTRACTED"), true);
+});
+
 test("expense submission reaches a mocked Nodemailer transport with safe Gmail options", async () => {
   const config = testConfig();
   const database = expenseRouteDatabase();
@@ -875,8 +915,13 @@ test("expense submission reaches a mocked Nodemailer transport with safe Gmail o
   });
   assert.equal(messages.length, 1);
   assert.equal(messages[0].to, "finance@noortetugi.ee");
-  // Main PDF, DOCX and the uploaded receipt.
-  assert.equal(messages[0].attachments.length, 3);
+  assert.equal(messages[0].attachments.length, 1);
+  assert.equal(messages[0].attachments[0].contentType, "application/zip");
+  assert.deepEqual(messages[0].cc, [
+    "mari@noortetugi.ee",
+    "egor.stepanov@noortetugi.ee",
+    "mihhail.komarov@noortetugi.ee"
+  ]);
 });
 
 test("SMTP authentication failure logging contains metadata but never credentials", async () => {

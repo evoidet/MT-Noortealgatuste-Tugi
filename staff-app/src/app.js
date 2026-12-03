@@ -53,6 +53,7 @@ import {
 import { expenseDocumentKey } from "../public/document-values.js";
 import { ASICE_MIME, buildUnsignedAsice, inspectAsice } from "./asice.js";
 import { expenseAttachmentNames, expenseDocumentModel, expenseReportNumber, generateExpensePdf, PDF_CONTENT_TYPE } from "./expense-document.js";
+import { buildExpenseZip } from "./expense-package.js";
 import { expenseDocumentIssues, expensePolicy, expenseProjectIssues, expenseProjectLabel, findExpenseProject, usesRowDocumentLinks } from "./expense-policy.js";
 import { aiRequestSchema, newsUrlValidationMessages, reviewSchema, validateSubmissionData } from "./validation.js";
 
@@ -913,10 +914,27 @@ export function createStaffApp({
         content: Buffer.from(opened.buffer)
       });
     }
-    logExpenseStage(submission.id, "prepare", "complete", {
-      attachmentCount: mailAttachments.length
+    if (generatedPdf?.buffer?.length && !attachments.some(isContainer)) {
+      const unsignedFiles = mailAttachments
+        .filter((entry) => entry.filename !== generated.filename)
+        .map((entry) => ({ name: entry.filename, content: entry.content, mimeType: entry.contentType }));
+      mailAttachments.push({
+        filename: containerName,
+        contentType: ASICE_MIME,
+        content: buildUnsignedAsice(unsignedFiles)
+      });
+    }
+    const zip = buildExpenseZip({
+      fileBase: generatedPdf?.filename?.replace(/\.pdf$/, "") || generated.filename.replace(/\.docx$/, ""),
+      reportNumber: expenseReportNumber(submission.data, submission),
+      submitterEmail: submission.data?.email || submission.creatorEmail,
+      files: mailAttachments
     });
-    return { mailAttachments, archiveFiles };
+    logExpenseStage(submission.id, "prepare", "complete", {
+      attachmentCount: mailAttachments.length,
+      mailPackage: zip.filename
+    });
+    return { mailAttachments: [zip], archiveFiles };
   }
 
   async function attemptExpenseDriveArchive(submission, archiveFiles, user, ipHash) {
@@ -2322,6 +2340,47 @@ export function createStaffApp({
         language: parsed.data.language, ...diagnostic });
       if (!validationResponse(response, error)) {
         response.status(diagnostic.reason === "internal" ? 500 : 502).json({ error: "AI_PROVIDER_FAILED" });
+      }
+    }
+  }));
+
+  app.post("/api/staff/submissions/:id/ai-extract-expense", aiLimiter, auth.verifyCsrf, asyncRoute(async (request, response) => {
+    const submission = await database.getSubmission(request.params.id);
+    if (!submission || submission.type !== "expense" || submission.creatorId !== request.user.id ||
+        !canReadSubmission(request.user, submission, permissionContext) || !["DRAFT", "NEEDS_CHANGES"].includes(submission.status)) {
+      return response.status(404).json({ error: "NOT_FOUND" });
+    }
+    try {
+      const attachments = (await database.listAttachments(submission.id))
+        .filter((entry) => !isContainer(entry) && (!entry.storageStatus || entry.storageStatus === "ready"))
+        .filter((entry) => entry.mimeType === "application/pdf" || /^image\/(?:jpeg|png|webp)$/.test(entry.mimeType))
+        .slice(0, 12);
+      const files = [];
+      let totalBytes = 0;
+      for (const attachment of attachments) {
+        const opened = await privateAttachmentReader({ config, attachment });
+        totalBytes += opened.buffer.length;
+        if (totalBytes > 25 * 1024 * 1024) {
+          throw Object.assign(new Error("Expense documents exceed the AI analysis limit."), { code: "AI_DOCUMENTS_TOO_LARGE", status: 413 });
+        }
+        files.push({ name: attachment.originalName, mimeType: attachment.mimeType, buffer: opened.buffer });
+      }
+      const extraction = await ai.extractExpenseDocuments(files);
+      const attachmentByName = new Map(attachments.map((entry) => [entry.originalName, entry.id]));
+      extraction.items = extraction.items.map((item) => ({
+        ...item,
+        sourceAttachmentId: attachmentByName.get(item.sourceFile) || ""
+      }));
+      await auditSafely({ user: request.user, action: "AI_EXPENSE_DOCUMENTS_EXTRACTED", targetType: "expense",
+        targetId: submission.id, metadata: { fileCount: files.length, itemCount: extraction.items.length },
+        ipHash: auth.clientIpHash(request) });
+      response.json({ ...extraction, humanReviewRequired: true });
+    } catch (error) {
+      const diagnostic = safeAiError(error);
+      console.error("AI expense extraction failed:", { submissionId: submission.id, ...diagnostic });
+      if (!validationResponse(response, error)) {
+        response.status(error?.status === 413 ? 413 : diagnostic.reason === "internal" ? 500 : 502)
+          .json({ error: error?.code === "AI_DOCUMENTS_TOO_LARGE" ? error.code : "AI_PROVIDER_FAILED" });
       }
     }
   }));

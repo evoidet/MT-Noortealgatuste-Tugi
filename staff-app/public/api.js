@@ -272,6 +272,14 @@ export const api = {
     });
   },
 
+  extractExpenseDocuments(id) {
+    return request(`/submissions/${encodeURIComponent(id)}/ai-extract-expense`, {
+      method: "POST",
+      signal: AbortSignal.timeout(55_000),
+      json: {}
+    });
+  },
+
   audit() {
     return request("/audit");
   }

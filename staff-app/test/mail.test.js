@@ -181,6 +181,12 @@ test("mail service sends a plain-text expense summary to the configured finance 
   const [message] = sent;
   assert.equal(message.from, "Noorte Tugi <staff@example.test>");
   assert.equal(message.to, "egor@noortetugi.ee");
+  assert.deepEqual(message.cc, [
+    "mari@noortetugi.ee",
+    "egor.stepanov@noortetugi.ee",
+    "mihhail.komarov@noortetugi.ee"
+  ]);
+  assert.equal(message.replyTo, "mari@noortetugi.ee");
   assert.equal(
     message.messageId,
     "<expense-9f71c168-43d7-4c51-aa5f-e4b6384db777-r3-1788084840000@noortetugi.ee>",
@@ -209,6 +215,7 @@ test("mail service sends a plain-text expense summary to the configured finance 
   assert.match(message.text, /9f71c168-43d7-4c51-aa5f-e4b6384db777/);
   assert.match(message.text, /https:\/\/staff\.example\.test\/admin\?submission=/);
   assert.match(message.text, /Manuseid: 2/);
+  assert.match(message.text, /finance@noortetugi\.ee/);
 });
 
 test("mail subject strips header injection and recipient cannot be overridden by submission data", async () => {

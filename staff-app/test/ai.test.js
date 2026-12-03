@@ -199,3 +199,29 @@ test("news preparation rejects malformed, incomplete, and fact-changing output",
   await assert.rejects(assistantWith(fakeClient(() => newsOutput("en", removedUrl))).prepareNews(input),
     { code: "AI_FACT_GUARD_REJECTED" });
 });
+
+test("expense document extraction sends private files without storage and returns review-only structured rows", async () => {
+  const calls = [];
+  const client = { responses: { async create(request, options) {
+    calls.push({ request, options });
+    return { status: "completed", output_text: JSON.stringify({
+      items: [{ date: "2026-11-30", documentNumber: "INV-42", vendor: "Näide OÜ",
+        description: "Koolitusmaterjalid", amount: 12.35, sourceFile: "receipt.pdf", evidenceType: "receipt" }],
+      warnings: ["Maksekinnitus puudub"]
+    }) };
+  } } };
+  const assistant = assistantWith(client);
+  const result = await assistant.extractExpenseDocuments([
+    { name: "receipt.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-test") }
+  ]);
+  assert.equal(calls[0].request.store, false);
+  assert.equal(calls[0].options.timeout, 45_000);
+  assert.equal(calls[0].options.maxRetries, 0);
+  assert.equal(calls[0].request.text.format.type, "json_schema");
+  assert.match(calls[0].request.input[0].content[1].file_data, /^data:application\/pdf;base64,/);
+  assert.deepEqual(result, {
+    items: [{ date: "2026-11-30", documentNumber: "INV-42", vendor: "Näide OÜ",
+      description: "Koolitusmaterjalid", amount: 12.35, sourceFile: "receipt.pdf", evidenceType: "receipt" }],
+    warnings: ["Maksekinnitus puudub"]
+  });
+});

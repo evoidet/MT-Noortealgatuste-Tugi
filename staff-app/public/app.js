@@ -1508,6 +1508,12 @@ function expenseForm(data) {
       <div class="staff-form-grid">
         ${fileField({ id: "expenseAdditionalDocuments", label: "staff.expense.otherDocuments", group: "expense-additional", accept: EXPENSE_FILE_ACCEPT, multiple: true, hint: "staff.expense.otherDocumentsHint" })}
       </div>
+      <div class="staff-signing-actions">
+        <button class="staff-button staff-button--secondary" type="button" data-action="extract-expense-documents">
+          <span aria-hidden="true">✦</span><span>${escapeHtml(t("staff.expense.aiExtract"))}</span>
+        </button>
+        <small>${escapeHtml(t("staff.expense.aiExtractHint"))}</small>
+      </div>
     </section>
 
     ${expenseSigningSection()}
@@ -2183,6 +2189,44 @@ async function saveDraft(button) {
   } catch (error) {
     handleError(error);
     return null;
+  } finally {
+    finishOperation();
+  }
+}
+
+async function extractExpenseDocuments(button) {
+  if (state.formOperation || state.formType !== "expense") return;
+  const finishOperation = beginFormOperation(button, "staff.expense.aiExtracting");
+  try {
+    const saved = await saveData("expense", collectExpenseData());
+    const refreshed = normalizeSubmission(extractSubmission(await api.getSubmission(saved.id)));
+    if (!refreshed?.id) throw new ApiError("invalid_submission_response", 500);
+    state.current = refreshed;
+    const result = await api.extractExpenseDocuments(refreshed.id);
+    if (!Array.isArray(result.items) || !result.items.length) {
+      showToast("staff.expense.aiExtractEmpty", "error");
+      return;
+    }
+    const existing = collectExpenseItems().filter((item) => item.date || item.documentNumber || item.vendor || item.description || item.amount);
+    const replace = !existing.length || window.confirm(t("staff.expense.aiReplaceConfirm", { count: result.items.length }));
+    if (!replace) return;
+    const items = result.items.map((item) => {
+      const id = item.sourceAttachmentId ? [item.sourceAttachmentId] : [];
+      return {
+        key: expenseRowKey(), date: item.date, documentNumber: item.documentNumber,
+        vendor: item.vendor, description: item.description, amount: item.amount,
+        receiptAttachmentIds: item.evidenceType === "payment" ? [] : id,
+        paymentAttachmentIds: item.evidenceType === "receipt" ? [] : id
+      };
+    });
+    const updated = { ...refreshed, data: { ...collectExpenseData(), items } };
+    renderForm("expense", updated);
+    if (result.warnings?.length) {
+      window.alert(`${t("staff.expense.aiWarnings")}\n\n${result.warnings.map((entry) => `• ${entry}`).join("\n")}`);
+    }
+    showToast("staff.expense.aiExtracted", "success", { count: items.length });
+  } catch (error) {
+    handleError(error);
   } finally {
     finishOperation();
   }
@@ -3068,6 +3112,11 @@ async function handleAction(button) {
 
   if (action === "save-draft") {
     await saveDraft(button);
+    return;
+  }
+
+  if (action === "extract-expense-documents") {
+    await extractExpenseDocuments(button);
     return;
   }
 
