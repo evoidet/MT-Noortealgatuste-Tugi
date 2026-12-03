@@ -970,7 +970,10 @@ test("signing container: download, structural check of the signed upload, tamper
   assert.equal(sent.length, 0);
 
   // The newest upload is the faithfully signed container.
-  await attach("allkirjastatud-2.asice", sign(download.body), "application/vnd.etsi.asic-e+zip");
+  // Sign once: the helper re-zips with the current time (2-second ZIP
+  // resolution), so a second call could differ in its timestamp bytes.
+  const signedContainer = sign(download.body);
+  await attach("allkirjastatud-2.asice", signedContainer, "application/vnd.etsi.asic-e+zip");
   const good = await status();
   assert.deepEqual({ status: good.status, signatureCount: good.signatureCount, signatureValidity: good.signatureValidity },
     { status: "structure_ok", signatureCount: 1, signatureValidity: "not_verified" });
@@ -982,7 +985,7 @@ test("signing container: download, structural check of the signed upload, tamper
   const containers = packaged.filter((file) => file.filename.endsWith(".asice"));
   assert.equal(containers.length, 1);
   assert.match(containers[0].filename, /^kuluaruanne_ka-[0-9a-f]{8}_staff_synthetic\.asice$/);
-  assert.deepEqual(containers[0].content, sign(download.body));
+  assert.deepEqual(containers[0].content, signedContainer);
   // The PDF mailed after submission is byte-identical to the signed one.
   const mailedPdf = packaged.find((file) => file.filename === pdfName);
   assert.deepEqual(mailedPdf.content, unsigned.file(pdfName).asNodeBuffer());
