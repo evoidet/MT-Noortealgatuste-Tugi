@@ -1,4 +1,5 @@
-// Content management (functional update 1.0): partners and the media library.
+// Content management (functional update 1.0): partners and the media library;
+// 1.1 adds events, projects and article photos ("site-content").
 // Loaded lazily from app.js. Every request is authorised again on the server
 // (content:manage); this module only shapes the interface.
 import { request, ApiError } from "./api.js";
@@ -390,7 +391,7 @@ function renderMediaList() {
 async function renderMediaForm(item) {
   const [usage, targets] = await Promise.all([call(`/media/${encodeURIComponent(item.id)}/usage`), loadTargets()]);
   view.editing = item;
-  const inUse = usage.partners.length || usage.news.length;
+  const inUse = usage.partners.length || usage.news.length || usage.siteContent;
   view.root.innerHTML = shell(item.originalName, "Muuda faili andmeid, asenda fail või kustuta see, kui seda ei kasutata.",
     `<form class="content-form" data-content-form="media">
        <div class="content-media-edit">
@@ -416,6 +417,7 @@ async function renderMediaForm(item) {
          ${inUse ? `<ul class="content-usage">
            ${usage.partners.map((partner) => `<li>Partneri logo: ${esc(partner.name)}</li>`).join("")}
            ${usage.news.map((news) => `<li>Uudis: ${esc(news.title || news.id)} (${esc(String(news.status).toLowerCase())})</li>`).join("")}
+           ${usage.siteContent ? "<li>Sündmused ja projektid: artikli kaanepilt või galerii</li>" : ""}
          </ul>` : `<p class="content-help">Faili ei kasutata praegu üheski partneris ega uudises.</p>`}
        </section>
        <div class="content-form-actions">
@@ -426,6 +428,182 @@ async function renderMediaForm(item) {
      </form>`);
 }
 
+
+// ------------------------------------------------------- site content (1.1)
+// Event status and album links, project status and years, and the cover,
+// gallery, date and publication of repository articles (e.g. the gala summary).
+
+const EVENT_STATUS_NAMES = {
+  auto: "Automaatne (kuupäevade järgi)", upcoming: "Tulemas", registration_open: "Registreerimine avatud",
+  registration_closed: "Registreerimine suletud", in_progress: "Toimumas", completed: "Toimunud", cancelled: "Tühistatud"
+};
+const PROJECT_STATUS_NAMES = { active: "Aktiivne", completed: "Lõppenud" };
+const PHOTO_FOLDERS = ["news", "events", "projects", "tunnustusgala-2025", "tunnustusgala-2026"];
+
+async function loadSiteContent() {
+  const [payload, ...media] = await Promise.all([
+    call("/site-content"),
+    ...PHOTO_FOLDERS.map((folder) => call(`/media?folder=${encodeURIComponent(folder)}`))
+  ]);
+  view.site = payload;
+  view.publication = payload.publication || null;
+  view.media = media.flatMap((result) => result.items || []);
+}
+
+function sitePublicationBar() {
+  const publication = view.publication || {};
+  const pending = publication.pendingChanges;
+  const last = publication.lastPublishedAt ? new Date(publication.lastPublishedAt).toLocaleString("et-EE") : "pole veel avaldatud";
+  return `
+    <div class="content-publication${pending ? " is-pending" : ""}" role="status">
+      <div>
+        <strong>${pending ? "Avaldamata muudatused" : "Avalik leht on ajakohane"}</strong>
+        <small>Viimati avaldatud: ${esc(last)}. „Salvesta“ hoiab muudatused siin; „Avalda veebilehel“ salvestab need veebilehe repositooriumisse ja käivitab uue versiooni.</small>
+      </div>
+      <a class="staff-button staff-button--ghost" href="/api/staff/content/site-content/preview" target="_blank" rel="noopener">Eelvaade (JSON)</a>
+      <button class="staff-button staff-button--primary" type="button" data-content-action="publish-site-content"${pending ? "" : " disabled"}>Avalda veebilehel</button>
+    </div>`;
+}
+
+function mediaLabel(item) {
+  return `${item.originalName}${item.altText ? ` — ${item.altText}` : ""}`;
+}
+
+function eventFields(event, index, saved) {
+  const value = saved.events?.[event.id] || {};
+  const base = EVENT_STATUS_NAMES[event.status] || event.status || "—";
+  return `
+    <article class="content-card content-site-item" data-site-event="${esc(event.id)}">
+      <div class="content-card-body">
+        <h3>${esc(event.id)}</h3>
+        <div class="staff-form-grid">
+          ${selectInput(`siteEvent${index}Status`, "Olek", option("", `Koodis määratud: ${base}`, value.status || "") +
+            (view.site.eventStatuses || []).map((status) => option(status, EVENT_STATUS_NAMES[status] || status, value.status)).join(""))}
+          ${textInput(`siteEvent${index}Album`, "Ametliku fotoalbumi link", value.albumUrl || "", { type: "url", max: 2048,
+            hint: event.albumUrl ? `Koodis: ${event.albumUrl}` : "Ainult https:// aadress. Tühi = linki ei kuvata." })}
+        </div>
+      </div>
+    </article>`;
+}
+
+function projectFields(project, index, saved) {
+  const value = saved.projects?.[project.slug] || {};
+  const base = PROJECT_STATUS_NAMES[project.status] || project.status || "—";
+  return `
+    <article class="content-card content-site-item" data-site-project="${esc(project.slug)}">
+      <div class="content-card-body">
+        <h3>${esc(project.code ? `${project.code} · ${project.slug}` : project.slug)}</h3>
+        <div class="staff-form-grid">
+          ${selectInput(`siteProject${index}Status`, "Olek", option("", `Koodis määratud: ${base}`, value.status || "") +
+            Object.entries(PROJECT_STATUS_NAMES).map(([status, label]) => option(status, label, value.status)).join(""))}
+          ${textInput(`siteProject${index}Years`, "Aastad", (value.years || []).join(", "), { max: 200,
+            hint: `Koodis: ${(project.years || []).join(", ") || "—"}. Nt „2025, 2026“. Tühi = koodis määratud.` })}
+        </div>
+      </div>
+    </article>`;
+}
+
+function articleFields(article, index, saved) {
+  const value = saved.articles?.[article.id] || {};
+  const selected = new Set(value.galleryMediaIds || []);
+  const cover = view.media.find((item) => item.id === value.coverMediaId);
+  return `
+    <article class="content-card content-site-item" data-site-article="${esc(article.id)}">
+      <div class="content-card-body">
+        <h3>${esc(article.id)}</h3>
+        <p class="content-card-meta">Koodis: ${article.published ? "avaldatud" : "<strong>mustand</strong>"} · kuupäev ${esc(article.date || "—")}</p>
+        <div class="staff-form-grid">
+          ${selectInput(`siteArticle${index}Publication`, "Avaldamine",
+            option("", `Nagu koodis (${article.published ? "avaldatud" : "mustand"})`, value.publication || "") +
+            option("published", "Avalda (lõplik kinnitus)", value.publication) +
+            option("draft", "Peida (mustand)", value.publication),
+            { hint: "Avaldamine jõustub alles pärast nuppu „Avalda veebilehel“." })}
+          ${textInput(`siteArticle${index}Date`, "Avaldamise kuupäev", value.date || "", { type: "date", hint: "Tühi = koodis määratud kuupäev." })}
+          ${selectInput(`siteArticle${index}Cover`, "Kaanepilt", option("", "— Koodis määratud pilt —", value.coverMediaId || "") +
+            view.media.map((item) => option(item.id, mediaLabel(item), value.coverMediaId)).join(""), { wide: true,
+            hint: "Laadi pilt esmalt üles „Meediakogu“ vaates (nt kaust „Tunnustusgala 2026“). Soovitatav horisontaalne foto, vähemalt 1600 px lai." })}
+          ${cover ? `<img class="content-site-cover" src="${esc(thumb(cover, 480))}" alt="" loading="lazy">` : ""}
+        </div>
+        <details class="content-site-gallery">
+          <summary>Galerii (${selected.size} valitud)</summary>
+          ${view.media.length ? `<div class="content-site-gallery-grid">${view.media.map((item) => `
+            <label class="content-site-photo">
+              <input type="checkbox" data-gallery-photo value="${esc(item.id)}"${selected.has(item.id) ? " checked" : ""}>
+              <img src="${esc(thumb(item, 480))}" alt="" loading="lazy" width="160" height="110">
+              <span>${esc(item.originalName)}</span>
+            </label>`).join("")}</div>` : `<p class="content-help">Meediakogus pole veel fotosid.</p>`}
+          <p class="content-help">Fotod kuvatakse artikli lõpus meediakogu järjekorras. Alt-tekst ja autor tulevad meediakogust.</p>
+        </details>
+      </div>
+    </article>`;
+}
+
+function renderSiteContent() {
+  const site = view.site;
+  const saved = site.settings?.value || {};
+  const defaults = site.defaults || { events: [], projects: [], articles: [] };
+  view.root.innerHTML = shell("Sündmused ja projektid",
+    "Sündmuste olek ja fotoalbumi link, projektide olek ja aastad ning artiklite kaanepilt, galerii ja avaldamine. Sisesta ainult kinnitatud andmeid.",
+    `${sitePublicationBar()}
+     <form class="content-form" data-content-form="site-content" novalidate>
+       <section class="staff-form-section">
+         <h2 class="content-subtitle">Sündmused</h2>
+         <div class="content-grid">${defaults.events.map((event, index) => eventFields(event, index, saved)).join("")}</div>
+       </section>
+       <section class="staff-form-section">
+         <h2 class="content-subtitle">Projektid</h2>
+         <div class="content-grid">${defaults.projects.map((project, index) => projectFields(project, index, saved)).join("")}</div>
+       </section>
+       <section class="staff-form-section">
+         <h2 class="content-subtitle">Artiklid</h2>
+         <p class="content-help">Veebilehe koodis olevad artiklid. Töötajate kaudu esitatud uudiseid hallatakse vaates „Uudised“.</p>
+         <div class="content-grid">${defaults.articles.map((article, index) => articleFields(article, index, saved)).join("")}</div>
+       </section>
+       <div class="content-form-actions">
+         <button class="staff-button staff-button--primary" type="submit">Salvesta</button>
+       </div>
+     </form>`);
+}
+
+function readSiteContentForm(form) {
+  const value = { events: {}, projects: {}, articles: {} };
+  const field = (id) => form.querySelector(`#${id}`)?.value?.trim() ?? "";
+  view.site.defaults.events.forEach((event, index) => {
+    value.events[event.id] = { status: field(`siteEvent${index}Status`), albumUrl: field(`siteEvent${index}Album`) };
+  });
+  view.site.defaults.projects.forEach((project, index) => {
+    const years = field(`siteProject${index}Years`).split(/[\s,;]+/).filter(Boolean).map(Number);
+    if (years.some((year) => !Number.isInteger(year))) {
+      throw new ApiError("validation", 422, { message: `Projekti ${project.slug} aastad peavad olema numbrid (nt 2025, 2026).` });
+    }
+    value.projects[project.slug] = { status: field(`siteProject${index}Status`), years };
+  });
+  view.site.defaults.articles.forEach((article, index) => {
+    const card = form.querySelector(`[data-site-article="${CSS.escape(article.id)}"]`);
+    value.articles[article.id] = {
+      publication: field(`siteArticle${index}Publication`),
+      date: field(`siteArticle${index}Date`),
+      coverMediaId: field(`siteArticle${index}Cover`),
+      galleryMediaIds: [...(card?.querySelectorAll("[data-gallery-photo]:checked") || [])].map((input) => input.value)
+    };
+  });
+  return value;
+}
+
+async function saveSiteContent(form) {
+  const value = readSiteContentForm(form);
+  const before = view.site.settings?.value?.articles || {};
+  const newlyPublished = Object.entries(value.articles)
+    .filter(([id, article]) => article.publication === "published" && before[id]?.publication !== "published")
+    .map(([id]) => id);
+  if (newlyPublished.length && !window.confirm(
+    `Märkida avaldamiseks: ${newlyPublished.join(", ")}?\n\nArtikkel ilmub veebilehele alles pärast nuppu „Avalda veebilehel“.`)) return false;
+  await call("/site-content", { method: "PUT", json: { version: view.site.settings?.version || 0, value } });
+  await loadSiteContent();
+  renderSiteContent();
+  return true;
+}
+
 // ----------------------------------------------------------------- events
 
 async function showList() {
@@ -433,6 +611,9 @@ async function showList() {
   if (view.name === "partners") {
     await loadPartners();
     renderPartnerList();
+  } else if (view.name === "site-content") {
+    await loadSiteContent();
+    renderSiteContent();
   } else {
     await loadMedia();
     renderMediaList();
@@ -485,6 +666,19 @@ async function onClick(event) {
         "Avaldatud. Veebileht uueneb mõne minuti jooksul.", "success");
     });
   }
+  if (action === "publish-site-content") {
+    const articles = Object.entries(view.site?.settings?.value?.articles || {})
+      .filter(([, article]) => article.publication === "published").map(([id]) => id);
+    if (!window.confirm("Avaldada sündmuste, projektide ja artiklite muudatused avalikul veebilehel?" +
+      (articles.length ? `\n\nAvaldatud artiklid: ${articles.join(", ")}` : ""))) return;
+    return guarded(async () => {
+      const result = await call("/site-content/publish", { method: "POST", json: {} });
+      await loadSiteContent();
+      renderSiteContent();
+      notice(result.unchanged ? "Muudatusi polnud — veebileht oli juba ajakohane." :
+        "Avaldatud. Veebileht uueneb mõne minuti jooksul.", "success");
+    });
+  }
   if (action === "edit-media") {
     const item = view.media.find((entry) => entry.id === button.dataset.id);
     if (item) return guarded(() => renderMediaForm(item));
@@ -533,6 +727,11 @@ async function onSubmit(event) {
   const kind = form.dataset.contentForm;
 
   if (kind === "partner") return guarded(() => savePartner(form), "Partner salvestati. Avalda muudatus veebilehel.");
+  if (kind === "site-content") {
+    return guarded(async () => {
+      if (await saveSiteContent(form)) notice("Salvestatud. Muudatused jõuavad veebilehele pärast nuppu „Avalda veebilehel“.", "success");
+    });
+  }
   if (kind === "filter") {
     view.filters = { folder: form.querySelector("#filterFolder").value, q: form.querySelector("#filterQuery").value.trim() };
     return guarded(showList);
@@ -588,7 +787,7 @@ export async function mountContent(root, { view: name = "partners" } = {}) {
   try {
     await showList();
   } catch (error) {
-    root.innerHTML = shell(name === "partners" ? "Partnerid ja toetajad" : "Meediakogu", "", "");
+    root.innerHTML = shell(name === "partners" ? "Partnerid ja toetajad" : name === "site-content" ? "Sündmused ja projektid" : "Meediakogu", "", "");
     notice(errorMessage(error), "error");
   }
 }

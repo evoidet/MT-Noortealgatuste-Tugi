@@ -127,6 +127,10 @@
                   <span aria-hidden="true">▦</span>
                   <span data-i18n="staff.navigation.media"></span>
                 </button>
+                <button class="staff-nav-button" type="button" data-action="navigate" data-view="site-content" data-requires="content" hidden>
+                  <span aria-hidden="true">◈</span>
+                  <span data-i18n="staff.navigation.siteContent"></span>
+                </button>
               </div>
               <div class="staff-nav-group" role="group" aria-labelledby="navGroupFinance" data-nav-group>
                 <p id="navGroupFinance" class="staff-nav-group-label" data-i18n="staff.navigation.groupFinance"></p>
@@ -180,11 +184,24 @@
             <span aria-hidden="true">✓</span>
             <small data-i18n="staff.navigation.reviewShort"></small>
           </button>
-          <button class="staff-bottom-nav-button" type="button" data-action="navigate" data-view="audit" data-requires="audit">
-            <span aria-hidden="true">◷</span>
-            <small data-i18n="staff.navigation.audit"></small>
+          <!-- Everything else (content, finance, audit) is one tap away in "More",
+               which lists the same items as the desktop sidebar. -->
+          <button id="moreMenuButton" class="staff-bottom-nav-button" type="button" data-action="toggle-more"
+            aria-expanded="false" aria-controls="moreMenu">
+            <span aria-hidden="true">☰</span>
+            <small data-i18n="staff.navigation.more"></small>
           </button>
         </nav>
+        <div id="moreMenu" class="staff-more-menu" hidden>
+          <div class="staff-more-backdrop" data-action="close-more"></div>
+          <div class="staff-more-sheet" role="dialog" aria-modal="false" aria-labelledby="moreMenuTitle">
+            <div class="staff-more-header">
+              <h2 id="moreMenuTitle" data-i18n="staff.navigation.more"></h2>
+              <button class="staff-more-close" type="button" data-action="close-more" data-i18n-aria-label="staff.navigation.close">✕</button>
+            </div>
+            <nav class="staff-more-list" data-more-list></nav>
+          </div>
+        </div>
       </div>
     </div>
 

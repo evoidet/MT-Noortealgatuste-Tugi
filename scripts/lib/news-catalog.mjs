@@ -59,9 +59,14 @@ export function loadTranslationCatalog(source) {
   return catalog;
 }
 
-export function loadNewsItems(source) {
+/**
+ * The news catalogue as the site sees it. `overrides` is the content of
+ * published-site-content.json (admin settings); news-data.js applies them.
+ */
+export function loadNewsItems(source, { overrides = undefined } = {}) {
   const sandbox = {
     window: {
+      ...(overrides ? { SITE_CONTENT_OVERRIDES: overrides } : {}),
       I18N: {
         localizeNewsItems: (items) => items,
         t: () => ""

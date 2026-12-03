@@ -225,6 +225,125 @@
     });
   };
 
+  // Settings from the admin panel (published-site-content.json, added to this
+  // file by the build). Invalid values are ignored and the defaults above stay.
+  const overrides = windowObject.SITE_CONTENT_OVERRIDES || {};
+  events.forEach(function (event) {
+    const change = overrides.events?.[event.id];
+    if (!change || typeof change !== "object") return;
+    if (change.status === "auto" || STATUSES.includes(change.status)) event.status = change.status;
+    if (safeHttpsUrl(change.albumUrl)) event.albumUrl = change.albumUrl;
+  });
+  projects.forEach(function (project) {
+    const change = overrides.projects?.[project.slug];
+    if (!change || typeof change !== "object") return;
+    if (change.status === "active" || change.status === "completed") project.status = change.status;
+    if (Array.isArray(change.years) && change.years.length && change.years.every(Number.isInteger)) {
+      project.years = change.years.slice();
+    }
+  });
+
+  // Lightweight project archive (home page): status and years on each card
+  // marked data-project-slug, and filter buttons in [data-project-filters].
+  // The cards stay ordinary links, so the page works without this script.
+  const applyProjectArchive = function (root) {
+    const scope = root || windowObject.document;
+    const grid = scope?.querySelector?.("[data-project-archive]");
+    if (!grid) return;
+    const t = function (key, fallback) {
+      return windowObject.I18N?.t?.(key) || fallback;
+    };
+    const entries = [...grid.querySelectorAll("[data-project-slug]")].map(function (card) {
+      const project = projects.find(function (entry) { return entry.slug === card.getAttribute("data-project-slug"); });
+      return project ? { card: card, project: project } : null;
+    }).filter(Boolean);
+
+    entries.forEach(function (entry) {
+      const years = (entry.project.years || []).slice().sort();
+      let meta = entry.card.querySelector("[data-project-meta]");
+      if (!meta) {
+        meta = windowObject.document.createElement("span");
+        meta.className = "home-project-meta";
+        meta.setAttribute("data-project-meta", "");
+        const label = entry.card.querySelector(".home-project-label");
+        if (label) label.insertAdjacentElement("afterend", meta);
+        else entry.card.prepend(meta);
+      }
+      meta.textContent = [t(`content.projectStatus.${entry.project.status}`, entry.project.status), years.join(", ")]
+        .filter(Boolean).join(" · ");
+      meta.setAttribute("data-status", entry.project.status);
+      entry.card.setAttribute("data-project-status", entry.project.status);
+      entry.card.setAttribute("data-project-years", years.join(" "));
+    });
+
+    const filters = scope.querySelector("[data-project-filters]");
+    if (!filters) return;
+    const statuses = ["active", "completed"].filter(function (status) {
+      return entries.some(function (entry) { return entry.project.status === status; });
+    });
+    const allYears = [...new Set(entries.flatMap(function (entry) { return entry.project.years || []; }))]
+      .sort(function (a, b) { return b - a; });
+    const state = { status: "", year: "" };
+    const buttons = [{ kind: "all", value: "", label: t("content.projects.all", "Kõik") }]
+      .concat(statuses.length > 1 ? statuses.map(function (status) {
+        return { kind: "status", value: status, label: t(`content.projectStatus.${status}`, status) };
+      }) : [])
+      .concat(allYears.length > 1 ? allYears.map(function (year) {
+        return { kind: "year", value: String(year), label: String(year) };
+      }) : []);
+    filters.hidden = buttons.length <= 1;
+    if (filters.hidden) return;
+    filters.setAttribute("aria-label", t("content.projects.filterLabel", "Projektide filter"));
+
+    let empty = grid.parentElement?.querySelector("[data-project-empty]");
+    if (!empty) {
+      empty = windowObject.document.createElement("p");
+      empty.className = "home-project-empty";
+      empty.setAttribute("data-project-empty", "");
+      empty.setAttribute("role", "status");
+      empty.hidden = true;
+      grid.insertAdjacentElement("afterend", empty);
+    }
+    empty.textContent = t("content.projects.empty", "Valitud filtriga projekte pole.");
+
+    const render = function () {
+      let visible = 0;
+      entries.forEach(function (entry) {
+        const show = (!state.status || entry.project.status === state.status) &&
+          (!state.year || (entry.project.years || []).map(String).includes(state.year));
+        entry.card.hidden = !show;
+        if (show) visible += 1;
+      });
+      empty.hidden = visible > 0;
+      filters.querySelectorAll("button").forEach(function (button) {
+        const kind = button.getAttribute("data-kind");
+        const active = kind === "all" ? !state.status && !state.year : state[kind] === button.getAttribute("data-value");
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    };
+
+    filters.replaceChildren(...buttons.map(function (definition) {
+      const button = windowObject.document.createElement("button");
+      button.type = "button";
+      button.textContent = definition.label;
+      button.setAttribute("data-kind", definition.kind);
+      button.setAttribute("data-value", definition.value);
+      button.addEventListener("click", function () {
+        if (definition.kind === "all") {
+          state.status = "";
+          state.year = "";
+        } else {
+          // A second press on an active filter clears it.
+          state[definition.kind] = state[definition.kind] === definition.value ? "" : definition.value;
+        }
+        render();
+      });
+      return button;
+    }));
+    render();
+  };
+
   windowObject.SITE_CONTENT = Object.freeze({ events: events, projects: projects });
   windowObject.SiteContent = Object.freeze({
     STATUSES: STATUSES,
@@ -240,11 +359,13 @@
       const status = resolveStatus(findEvent(eventId));
       return status === "upcoming" || status === "registration_open" || status === "registration_closed";
     },
-    applyEventState: applyEventState
+    applyEventState: applyEventState,
+    applyProjectArchive: applyProjectArchive
   });
 
   const run = function () {
     applyEventState(windowObject.document);
+    applyProjectArchive(windowObject.document);
     // Summary links depend on published news, which may load asynchronously.
     Promise.resolve(windowObject.NEWS_READY).then(function () {
       applyEventState(windowObject.document);

@@ -252,3 +252,72 @@ test("public partner catalogue is deterministic and contains only active partner
   assert.deepEqual(parsed.targets, { "event:x": [{ partnerId: "b", order: 5 }] });
   assert.equal(parsed.partners.b.logo.background, "dark");
 });
+
+test("site content: events, projects and article photos are set in the admin, validated, versioned and published", async (t) => {
+  const SUMMARY = "ida-virumaa-noorte-tunnustusgala-2026-toimus-edukalt";
+  const written = [];
+  const siteContentPublisher = { async write(content) { written.push(content); return { commitSha: "site-commit" }; } };
+  const { admin, member, engine } = await fixture(t, { siteContentPublisher });
+
+  assert.equal((await member.get("/api/staff/content/site-content")).status, 403);
+  assert.equal((await member.write("put", "/api/staff/content/site-content", { version: 0, value: {} })).status, 403);
+
+  const cover = (await admin.upload("/api/staff/content/media", { folder: "tunnustusgala-2026", altText: "Gala laval" })).body.item;
+  const photo = (await admin.upload("/api/staff/content/media", { folder: "tunnustusgala-2026", credit: "Foto: näidis" })).body.item;
+
+  const initial = await admin.get("/api/staff/content/site-content");
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.settings.version, 0);
+  assert.equal(initial.body.publication.pendingChanges, false, "nothing to publish before anything is saved");
+  const summary = initial.body.defaults.articles.find((article) => article.id === SUMMARY);
+  assert.equal(summary.published, false, "the gala summary is a draft in the code");
+  assert.ok(initial.body.defaults.events.some((event) => event.id === "tunnustusgala-2026"));
+  assert.ok(initial.body.defaults.projects.some((project) => project.slug === "tunnustusgala"));
+
+  const put = (version, value) => admin.write("put", "/api/staff/content/site-content", { version, value });
+  assert.equal((await put(0, { events: { "tunnustusgala-2026": { albumUrl: "http://photos.example.org/a" } } })).status, 422,
+    "album links must use https");
+  assert.equal((await put(0, { events: { "tundmatu-sundmus": { status: "completed" } } })).status, 422, "unknown events are refused");
+  assert.equal((await put(0, { articles: { "tundmatu-artikkel": { publication: "published" } } })).status, 422);
+  assert.equal((await put(0, { articles: { [SUMMARY]: { coverMediaId: "00000000-0000-4000-8000-000000000009" } } })).status, 422,
+    "only existing media-library images can be used");
+  assert.equal((await put(0, { events: {}, projects: {}, articles: {}, extra: {} })).status, 422);
+
+  const value = {
+    events: { "tunnustusgala-2026": { status: "", albumUrl: "https://photos.example.org/gala-2026" } },
+    projects: { tunnustusgala: { status: "active", years: [2026, 2025, 2026] } },
+    articles: { [SUMMARY]: { publication: "published", date: "2026-12-10", coverMediaId: cover.id, galleryMediaIds: [photo.id, cover.id] } }
+  };
+  const saved = await put(0, value);
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.settings.version, 1);
+  assert.equal((await put(0, value)).status, 409, "a stale version is refused");
+
+  const preview = JSON.parse((await admin.get("/api/staff/content/site-content/preview")).text);
+  assert.deepEqual(preview.events, { "tunnustusgala-2026": { albumUrl: "https://photos.example.org/gala-2026" } });
+  assert.deepEqual(preview.projects, { tunnustusgala: { status: "active", years: [2025, 2026] } });
+  const article = preview.articles[SUMMARY];
+  assert.equal(article.published, true);
+  assert.equal(article.date, "2026-12-10");
+  assert.equal(article.cover.src, `/api/staff/public/media/${cover.id}`);
+  assert.equal(article.cover.alt, "Gala laval");
+  assert.deepEqual(article.gallery.map((entry) => entry.src), [`/api/staff/public/media/${photo.id}`, `/api/staff/public/media/${cover.id}`]);
+  assert.equal(article.gallery[0].credit, "Foto: näidis");
+
+  let state = await admin.get("/api/staff/content/site-content");
+  assert.equal(state.body.publication.pendingChanges, true);
+  const published = await admin.write("post", "/api/staff/content/site-content/publish");
+  assert.equal(published.status, 200, JSON.stringify(published.body));
+  assert.equal(written.length, 1);
+  assert.deepEqual(JSON.parse(written[0]), preview, "the published file is exactly the preview");
+  state = await admin.get("/api/staff/content/site-content");
+  assert.equal(state.body.publication.pendingChanges, false);
+
+  const refused = await admin.write("delete", `/api/staff/content/media/${photo.id}`);
+  assert.equal(refused.status, 409, "photos used by an article cannot be deleted");
+  assert.equal(refused.body.references.siteContent, true);
+
+  const actions = (await engine.query("SELECT action FROM audit_logs ORDER BY id")).rows.map((row) => row.action);
+  assert.ok(actions.includes("SITE_CONTENT_UPDATED"));
+  assert.ok(actions.includes("SITE_CONTENT_PUBLISHED"));
+});

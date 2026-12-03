@@ -4250,3 +4250,64 @@ body.home-page .home-person-founder {
 }
 body.home-page .home-team-group + .home-team-group { margin-top: 56px; }
 body.home-page .home-team-group-heading { margin-bottom: 24px; }
+
+/* Project archive (functional update 1.1): status, years and filters from site-content.js. */
+body.home-page .home-project-filters {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 30px;
+}
+
+body.home-page .home-project-filters[hidden],
+body.home-page .home-project-card[hidden],
+body.home-page .home-project-empty[hidden] {
+  display: none !important;
+}
+
+body.home-page .home-project-filters button {
+  min-height: 42px;
+  padding: 10px 17px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--home-white);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: background 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+}
+
+body.home-page .home-project-filters button:hover,
+body.home-page .home-project-filters button.is-active {
+  border-color: var(--home-accent);
+  background: var(--home-accent);
+  color: var(--home-dark);
+}
+
+body.home-page .home-project-filters button:focus-visible {
+  outline: 3px solid var(--home-accent);
+  outline-offset: 3px;
+}
+
+body.home-page .home-project-meta {
+  position: relative;
+  z-index: 1;
+  margin: -12px 0 14px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+body.home-page .home-project-empty {
+  position: relative;
+  z-index: 1;
+  margin: 24px 0 0;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.8);
+}

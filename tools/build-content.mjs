@@ -2,7 +2,10 @@
 // 1. remove draft legacy articles' text from dist/translations.js;
 // 2. list folder galleries in dist/news-galleries.json;
 // 3. generate dist/uudised/<id>.html pages with article-specific social metadata;
-// 4. add published article URLs to dist/sitemap.xml.
+// 4. add published article URLs to dist/sitemap.xml;
+// 5. (1.1) apply the admin settings in published-site-content.json: they are
+//    added to dist/site-content.js and dist/news-data.js, and every step above
+//    uses the article publication, dates and photos they set.
 import sharp from "sharp";
 import { readFile, readdir, writeFile, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -157,8 +160,33 @@ export function sitemapWithArticles(sitemap, articles) {
   return withoutLegacyArticleUrls.replace("</urlset>", `${entries}\n</urlset>`);
 }
 
+export const SITE_CONTENT_FILE = "published-site-content.json";
+
+/** Admin settings published to the repository; an absent file means none. */
+export async function loadSiteContentOverrides(projectRoot) {
+  const path = resolve(projectRoot, SITE_CONTENT_FILE);
+  if (!existsSync(path)) return {};
+  const parsed = JSON.parse(await readFile(path, "utf8"));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${SITE_CONTENT_FILE} must contain a JSON object.`);
+  }
+  const section = (name) => (parsed[name] && typeof parsed[name] === "object" && !Array.isArray(parsed[name]) ? parsed[name] : {});
+  return { events: section("events"), projects: section("projects"), articles: section("articles") };
+}
+
+/** Prepends the settings to a deployed script that applies them. */
+export function withSiteContentOverrides(source, overrides) {
+  const json = JSON.stringify(overrides || {}).replace(/</g, "\\u003c");
+  return `window.SITE_CONTENT_OVERRIDES = ${json};\n${source}`;
+}
+
 export async function buildContent(projectRoot, outputDirectory, { now = Date.now() } = {}) {
-  const items = loadNewsItems(await readFile(resolve(projectRoot, "news-data.js"), "utf8"));
+  const overrides = await loadSiteContentOverrides(projectRoot);
+  for (const name of ["site-content.js", "news-data.js"]) {
+    const target = resolve(outputDirectory, name);
+    if (existsSync(target)) await writeFile(target, withSiteContentOverrides(await readFile(target, "utf8"), overrides));
+  }
+  const items = loadNewsItems(await readFile(resolve(projectRoot, "news-data.js"), "utf8"), { overrides });
   const translationsSource = await readFile(resolve(projectRoot, "translations.js"), "utf8");
 
   const draftIds = items.filter((item) => item.published !== true).map((item) => item.id);

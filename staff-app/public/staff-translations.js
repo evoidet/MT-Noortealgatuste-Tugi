@@ -64,6 +64,9 @@
     "staff.navigation.groupAdministration": ["Haldus", "Administration", "Администрирование"],
     "staff.navigation.partners": ["Partnerid", "Partners", "Партнёры"],
     "staff.navigation.media": ["Meediakogu", "Media library", "Медиатека"],
+    "staff.navigation.siteContent": ["Sündmused ja projektid", "Events and projects", "События и проекты"],
+    "staff.navigation.more": ["Rohkem", "More", "Ещё"],
+    "staff.navigation.close": ["Sulge", "Close", "Закрыть"],
     "staff.navigation.privateNotice": ["Siin olev teave on privaatne ja rollipõhiselt kaitstud.", "Information here is private and protected by role-based access.", "Информация здесь закрыта и защищена ролевым доступом."],
 
     "staff.home.eyebrow": ["Noorte Tugi töökeskkond", "Noorte Tugi staff area", "Рабочая среда Noorte Tugi"],

@@ -14,14 +14,16 @@ export const siteEvents = Object.freeze(content.events.map((event) => Object.fre
   id: String(event.id),
   titleKey: String(event.titleKey || ""),
   projectCode: String(event.projectCode || ""),
-  status: String(event.status || "")
+  status: String(event.status || ""),
+  albumUrl: String(event.albumUrl || "")
 })));
 
 export const siteProjects = Object.freeze(content.projects.map((project) => Object.freeze({
   code: String(project.code || ""),
   slug: String(project.slug || ""),
   titleKey: String(project.titleKey || ""),
-  status: String(project.status || "")
+  status: String(project.status || ""),
+  years: Object.freeze((Array.isArray(project.years) ? project.years : []).map(Number).filter(Number.isInteger))
 })));
 
 export const knownEventIds = new Set(siteEvents.map((event) => event.id));

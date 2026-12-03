@@ -76,7 +76,9 @@ const contentTools = existsSync(resolve(projectRoot, "news-data.js"))
   : null;
 const draftAssetPrefixes = contentTools
   ? contentTools.draftAssetPaths(
-      contentTools.loadNewsItems(await readFile(resolve(projectRoot, "news-data.js"), "utf8"))
+      contentTools.loadNewsItems(await readFile(resolve(projectRoot, "news-data.js"), "utf8"), {
+        overrides: await contentTools.loadSiteContentOverrides(projectRoot)
+      })
     )
   : [];
 

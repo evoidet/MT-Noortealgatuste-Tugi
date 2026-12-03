@@ -305,9 +305,12 @@
       const entries = Array.isArray(galleryManifest[item.galleryFolder])
         ? galleryManifest[item.galleryFolder]
         : [];
+      // Folder photos first, then photos chosen from the media library in the admin panel.
       const photos = entries.filter((entry) => (
         entry && typeof entry.src === "string" && entry.src.startsWith(`${item.galleryFolder}/`)
-      ));
+      )).concat((Array.isArray(item.gallery) ? item.gallery : []).filter((entry) => (
+        entry && typeof entry.src === "string" && /^\/api\/staff\/public\/media\/[0-9a-f-]{36}$/.test(entry.src)
+      )));
       if (!photos.length) return "";
       return `
         <section class="news-article-gallery" aria-label="${escapeHtml(t("news.ui.galleryTitle"))}">

@@ -15,8 +15,9 @@ window.newsImageAttributes = function (source, sizes = "(max-width: 700px) 100vw
   if (url.origin !== window.location.origin && !siteOrigins.includes(url.origin)) return "";
   let variants = window.SITE_IMAGE_VARIANTS?.[url.pathname]?.webp;
   if (
-    !variants?.length && /^\/api\/staff\/public\/news\/[a-f0-9-]+\/attachments\/[a-f0-9-]+$/.test(
-      url.pathname,
+    !variants?.length && (
+      /^\/api\/staff\/public\/news\/[a-f0-9-]+\/attachments\/[a-f0-9-]+$/.test(url.pathname) ||
+      /^\/api\/staff\/public\/media\/[a-f0-9-]{36}$/.test(url.pathname)
     )
   ) {
     variants = [480, 960, 1440].map((width) => ({

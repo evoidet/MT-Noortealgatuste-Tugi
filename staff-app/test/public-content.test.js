@@ -8,6 +8,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   articlePageHtml,
+  buildContent,
   draftAssetPaths,
   publicArticles,
   sitemapWithArticles,
@@ -149,7 +150,7 @@ test("admin navigation groups content, finance and administration; content scree
   for (const group of ["Content", "Finance", "Administration"]) {
     assert.ok(html.includes(`data-i18n="staff.navigation.group${group}"`), group);
   }
-  for (const view of ["partners", "media"]) {
+  for (const view of ["partners", "media", "site-content"]) {
     assert.ok(html.includes(`data-view="${view}" data-requires="content" hidden`), view);
   }
   const app = await read("staff-app/public/app.js");
@@ -157,4 +158,80 @@ test("admin navigation groups content, finance and administration; content scree
   assert.match(app, /import\("\.\/content\.js"\)/);
   const module = await read("staff-app/public/content.js");
   assert.match(module, /export async function mountContent/);
+});
+
+test("admin site settings publish the gala summary with media-library photos, at build and in the browser", async () => {
+  const cover = { src: "/api/staff/public/media/11111111-1111-4111-8111-111111111111", width: 1600, height: 1000, alt: "Gala" };
+  const photo = { src: "/api/staff/public/media/22222222-2222-4222-8222-222222222222", width: 1200, height: 800, alt: "" };
+  const overrides = {
+    events: { "tunnustusgala-2026": { albumUrl: "https://photos.example.org/gala" } },
+    projects: { "projektikirjutamise-laager": { status: "active", years: [2026, 2027] } },
+    articles: { [SUMMARY_ID]: { published: true, date: "2026-12-10", cover, gallery: [photo, { src: "https://evil.example/x.jpg" }] } }
+  };
+
+  const items = loadNewsItems(await read("news-data.js"), { overrides });
+  const summary = items.find((item) => item.id === SUMMARY_ID);
+  assert.equal(summary.published, true);
+  assert.equal(summary.date, "2026-12-10");
+  assert.equal(summary.image, cover.src);
+  assert.deepEqual(JSON.parse(JSON.stringify(summary.gallery)), [photo], "only media-library photos are accepted");
+  assert.ok(!draftAssetPaths(items).some((path) => path.startsWith("/news/tunnustusgala-2026-kokkuvote/galerii")),
+    "the folder gallery ships once the article is published");
+
+  const window = {
+    SITE_CONTENT_OVERRIDES: overrides,
+    location: { search: "", hostname: "www.noortetugi.ee", pathname: "/uudised.html" },
+    I18N: { localizeNewsItems: (list) => list, t: () => "", getLanguage: () => "et" }
+  };
+  vm.runInNewContext(await read("news-data.js"), { window, URLSearchParams, Date });
+  assert.ok(window.NEWS_ITEMS.some((item) => item.id === SUMMARY_ID), "published by the admin setting");
+
+  const siteWindow = { SITE_CONTENT_OVERRIDES: overrides };
+  vm.runInNewContext(await read("site-content.js"), { window: siteWindow, Date, URL, Promise });
+  assert.equal(siteWindow.SiteContent.eventLink(siteWindow.SiteContent.findEvent("tunnustusgala-2026"), "album"),
+    "https://photos.example.org/gala");
+  const camp = siteWindow.SITE_CONTENT.projects.find((project) => project.slug === "projektikirjutamise-laager");
+  assert.equal(camp.status, "active");
+  assert.deepEqual(camp.years, [2026, 2027]);
+
+  const unsafe = { SITE_CONTENT_OVERRIDES: { events: { "tunnustusgala-2026": { status: "nonsense", albumUrl: "javascript:alert(1)" } } } };
+  vm.runInNewContext(await read("site-content.js"), { window: unsafe, Date, URL, Promise });
+  assert.equal(unsafe.SiteContent.resolveStatus(unsafe.SiteContent.findEvent("tunnustusgala-2026")), "completed",
+    "invalid values keep the default");
+  assert.equal(unsafe.SiteContent.eventLink(unsafe.SiteContent.findEvent("tunnustusgala-2026"), "album"), "");
+});
+
+test("build applies published-site-content.json to pages, translations and the deployed scripts", async (t) => {
+  const { mkdtemp, mkdir, writeFile, rm, copyFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const project = await mkdtemp(resolve(tmpdir(), "site-content-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const output = resolve(project, "dist");
+  await mkdir(output);
+  for (const file of ["news-data.js", "translations.js", "published-news.json", "uudised.html", "sitemap.xml", "site-content.js"]) {
+    await copyFile(resolve(root, file), resolve(project, file));
+  }
+  for (const file of ["site-content.js", "news-data.js"]) await copyFile(resolve(root, file), resolve(output, file));
+  const cover = { src: "/api/staff/public/media/11111111-1111-4111-8111-111111111111", width: 1600, height: 1000, alt: "Gala" };
+  await writeFile(resolve(project, "published-site-content.json"), JSON.stringify({
+    version: 1, events: { "tunnustusgala-2026": { albumUrl: "https://photos.example.org/</script>" } }, projects: {},
+    articles: { [SUMMARY_ID]: { published: true, date: "2026-12-10", cover } }
+  }));
+
+  const result = await buildContent(project, output, { now: Date.parse("2026-12-11T00:00:00Z") });
+  assert.deepEqual(Array.from(result.draftIds), [], "the admin setting published the gala summary");
+  const page = await readFile(resolve(output, "uudised", `${SUMMARY_ID}.html`), "utf8");
+  assert.match(page, new RegExp(`og:image" content="https://www\\.noortetugi\\.ee${cover.src}"`));
+  assert.match(await readFile(resolve(output, "sitemap.xml"), "utf8"), new RegExp(`/uudised/${SUMMARY_ID}</loc>`));
+  const translations = loadTranslationCatalog(await readFile(resolve(output, "translations.js"), "utf8"));
+  assert.ok(translations.et[`news.items.${SUMMARY_ID}`].title, "published text is deployed");
+  const deployedSite = await readFile(resolve(output, "site-content.js"), "utf8");
+  assert.match(deployedSite, /^window\.SITE_CONTENT_OVERRIDES = /);
+  assert.doesNotMatch(deployedSite.split("\n")[0], /<\/script>/, "settings cannot close a script element");
+  assert.match(await readFile(resolve(output, "news-data.js"), "utf8"), /^window\.SITE_CONTENT_OVERRIDES = /);
+
+  // Without the file nothing changes: the gala summary stays a draft.
+  await rm(resolve(project, "published-site-content.json"));
+  for (const file of ["site-content.js", "news-data.js"]) await copyFile(resolve(root, file), resolve(output, file));
+  assert.deepEqual(Array.from((await buildContent(project, output)).draftIds), [SUMMARY_ID]);
 });

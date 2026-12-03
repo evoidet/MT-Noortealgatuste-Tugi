@@ -20,7 +20,12 @@ import {
 import { safeOperationalError } from "./safe-errors.js";
 import { siteEvents, siteProjects } from "./site-content-catalog.js";
 import { DEFAULT_EXPENSE_PROJECTS } from "./expense-policy.js";
-import { legacyNewsSlugs } from "./news-reconciliation.js";
+import { legacyNewsSlugs, legacyNewsItems } from "./news-reconciliation.js";
+import {
+  SITE_CONTENT_FILE, EVENT_STATUS_VALUES, siteContentPayload, normaliseSiteContent, referencedMediaIds, buildSiteContentFile
+} from "./site-content-settings.js";
+
+export { SITE_CONTENT_FILE };
 
 export const PARTNERS_FILE = "published-partners.json";
 export const MEDIA_FOLDERS = Object.freeze([
@@ -154,7 +159,9 @@ function mediaUploadMiddleware(config) {
   }).single("file");
 }
 
-export function contentRoutes({ config, database, auth, limiter, filePublisher, blobClient = undefined, logger = console }) {
+export function contentRoutes({
+  config, database, auth, limiter, filePublisher, siteContentPublisher = undefined, blobClient = undefined, logger = console
+}) {
   const router = Router();
   const upload = mediaUploadMiddleware(config);
 
@@ -324,6 +331,96 @@ export function contentRoutes({ config, database, auth, limiter, filePublisher, 
     response.json({ published: true, unchanged: Boolean(result.unchanged), commitSha: result.commitSha || null });
   }));
 
+  // ---------- Site content: events, projects, article photos and publication ----------
+
+  const siteCatalogue = {
+    eventIds: new Set(siteEvents.map((event) => event.id)),
+    projectSlugs: new Set(siteProjects.map((project) => project.slug).filter(Boolean)),
+    articleIds: new Set(legacyNewsItems.map((item) => item.id))
+  };
+
+  async function siteContentFile(value) {
+    const media = await Promise.all(referencedMediaIds(value).map((id) => database.getMedia(id)));
+    return buildSiteContentFile(value, new Map(media.filter(Boolean).map((item) => [item.id, item])));
+  }
+
+  async function siteContentState() {
+    const settings = await database.getSiteContentSettings();
+    const content = await siteContentFile(settings.value);
+    const sha256 = createHash("sha256").update(content).digest("hex");
+    const publication = await database.getContentPublication("site-content");
+    // Nothing saved and nothing published yet: there is nothing to publish.
+    const pendingChanges = publication ? publication.contentSha256 !== sha256 : settings.version > 0;
+    return { settings, content, sha256, publication, pendingChanges };
+  }
+
+  router.get("/site-content", route(async (_request, response) => {
+    const state = await siteContentState();
+    response.json({
+      settings: { value: state.settings.value, version: state.settings.version, updatedAt: state.settings.updatedAt },
+      defaults: {
+        events: siteEvents.map((event) => ({ id: event.id, titleKey: event.titleKey, status: event.status, albumUrl: event.albumUrl })),
+        projects: siteProjects.filter((project) => project.slug)
+          .map((project) => ({ slug: project.slug, code: project.code, titleKey: project.titleKey, status: project.status, years: project.years })),
+        articles: legacyNewsItems.map((item) => ({ ...item, titleKey: `news.items.${item.id}` }))
+      },
+      eventStatuses: EVENT_STATUS_VALUES,
+      publication: {
+        pendingChanges: state.pendingChanges,
+        lastPublishedAt: state.publication?.publishedAt || null,
+        commitSha: state.publication?.commitSha || null
+      }
+    });
+  }));
+
+  router.get("/site-content/preview", route(async (_request, response) => {
+    response.type("application/json").send((await siteContentState()).content);
+  }));
+
+  router.put("/site-content", route(async (request, response) => {
+    const { version, value } = siteContentPayload.parse(request.body || {});
+    const { value: normalised, issues } = normaliseSiteContent(value, siteCatalogue);
+    if (issues.length) {
+      return response.status(422).json({ error: "VALIDATION_FAILED", message: "Kontrollige sisestatud andmeid.", issues });
+    }
+    for (const id of referencedMediaIds(normalised)) {
+      if (!(await database.getMedia(id))) {
+        return response.status(422).json({ error: "MEDIA_NOT_FOUND", message: "Valitud pilti ei ole meediakogus." });
+      }
+    }
+    const saved = await database.saveSiteContentSettings(normalised, version, request.user.id);
+    if (!saved) {
+      return response.status(409).json({ error: "VERSION_CONFLICT", message: "Seadeid muudeti vahepeal. Laadige leht uuesti." });
+    }
+    const published = Object.entries(normalised.articles)
+      .filter(([, article]) => article.publication).map(([id, article]) => `${id}:${article.publication}`);
+    await audit(request, "SITE_CONTENT_UPDATED", "content", "site-content", { version: saved.version, articlePublication: published });
+    response.json({ settings: saved });
+  }));
+
+  router.post("/site-content/publish", route(async (request, response) => {
+    if (!siteContentPublisher) {
+      return response.status(503).json({ error: "PUBLISHER_UNAVAILABLE", message: "Avaldamine ei ole seadistatud." });
+    }
+    const state = await siteContentState();
+    let result;
+    try {
+      result = await siteContentPublisher.write(state.content, "Update site content settings");
+    } catch (error) {
+      logger.error("site_content_publish_failed", safeOperationalError(error, "SITE_CONTENT_PUBLISH_FAILED"));
+      return response.status(error.status || 502).json({
+        error: error.code || "SITE_CONTENT_PUBLISH_FAILED",
+        message: "Avaldamine ebaõnnestus. Proovige uuesti."
+      });
+    }
+    await database.recordContentPublication({
+      name: "site-content", contentSha256: state.sha256, commitSha: result.commitSha || null, userId: request.user.id
+    });
+    await audit(request, "SITE_CONTENT_PUBLISHED", "content", "site-content",
+      { commitSha: result.commitSha || null, unchanged: Boolean(result.unchanged) });
+    response.json({ published: true, unchanged: Boolean(result.unchanged), commitSha: result.commitSha || null });
+  }));
+
   // ---------- Media library ----------
 
   router.get("/media", route(async (request, response) => {
@@ -422,7 +519,7 @@ export function contentRoutes({ config, database, auth, limiter, filePublisher, 
     const media = await database.getMedia(request.params.id);
     if (!media) return response.status(404).json({ error: "NOT_FOUND" });
     const references = await database.mediaReferences(media.id);
-    if (references.partners.length || references.news.length) {
+    if (references.partners.length || references.news.length || references.siteContent) {
       return response.status(409).json({
         error: "MEDIA_IN_USE",
         message: "Faili kasutatakse veel ja seda ei saa kustutada.",

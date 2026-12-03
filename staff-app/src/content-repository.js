@@ -170,10 +170,39 @@ export function contentRepository(pool, transaction) {
       const pattern = `%/api/staff/public/media/${id}%`;
       const submissions = await pool.query(`SELECT id, status, data_json->>'title' AS title FROM submissions
         WHERE type = 'news' AND data_json::text LIKE $1 ORDER BY updated_at DESC LIMIT 20`, [pattern]);
+      const settings = await pool.query(`SELECT 1 FROM site_content_settings
+        WHERE key = 'overrides' AND value::text LIKE $1`, [`%"${id}"%`]);
       return {
         partners: partners.rows.map((row) => ({ id: row.id, name: row.name })),
-        news: submissions.rows.map((row) => ({ id: row.id, status: row.status, title: row.title || "" }))
+        news: submissions.rows.map((row) => ({ id: row.id, status: row.status, title: row.title || "" })),
+        siteContent: settings.rows.length > 0
       };
+    },
+
+    // ---------- Site content settings (events, projects, article media) ----------
+
+    async getSiteContentSettings() {
+      const result = await pool.query("SELECT value, version, updated_at FROM site_content_settings WHERE key = 'overrides'");
+      const row = result.rows[0];
+      return row
+        ? { value: row.value || {}, version: row.version, updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at }
+        : { value: {}, version: 0, updatedAt: null };
+    },
+
+    /** Optimistic save: version 0 creates the row; a stale version returns null. */
+    async saveSiteContentSettings(value, version, userId) {
+      const serialized = JSON.stringify(value);
+      const result = version === 0
+        ? await pool.query(`INSERT INTO site_content_settings (key, value, version, updated_by, updated_at)
+            VALUES ('overrides', $1::jsonb, 1, $2, NOW()) ON CONFLICT (key) DO NOTHING RETURNING value, version, updated_at`,
+          [serialized, userId])
+        : await pool.query(`UPDATE site_content_settings SET value = $1::jsonb, version = version + 1,
+            updated_by = $3, updated_at = NOW() WHERE key = 'overrides' AND version = $2
+            RETURNING value, version, updated_at`, [serialized, version, userId]);
+      const row = result.rows[0];
+      return row
+        ? { value: row.value, version: row.version, updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at }
+        : null;
     },
 
     async deleteMediaRecord(id) {

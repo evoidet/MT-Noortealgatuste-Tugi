@@ -114,6 +114,30 @@
     }
   ];
 
+  // Settings from the admin panel (published-site-content.json, added to this
+  // file by the build): publication, date, cover photo and gallery photos of
+  // the articles above. Only media-library images (public assets) are used.
+  const articleOverrides = windowObject.SITE_CONTENT_OVERRIDES?.articles || {};
+  const mediaPhoto = function (photo) {
+    return photo && typeof photo.src === "string" && /^\/api\/staff\/public\/media\/[0-9a-f-]{36}$/.test(photo.src)
+      ? photo
+      : null;
+  };
+  items.forEach(function (item) {
+    const change = articleOverrides[item.id];
+    if (!change || typeof change !== "object") return;
+    if (typeof change.published === "boolean") item.published = change.published;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(change.date || ""))) item.date = change.date;
+    const cover = mediaPhoto(change.cover);
+    if (cover) {
+      item.image = cover.src;
+      item.imagePosition = "center center";
+      item.imageWidth = cover.width || 0;
+      item.imageHeight = cover.height || 0;
+    }
+    if (Array.isArray(change.gallery)) item.gallery = change.gallery.map(mediaPhoto).filter(Boolean);
+  });
+
   windowObject.NEWS_CATEGORIES = categoryLabels;
   windowObject.NEWS_ITEMS = windowObject.I18N
     ? windowObject.I18N.localizeNewsItems(items).map(function (item) {

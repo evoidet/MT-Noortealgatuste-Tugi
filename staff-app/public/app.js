@@ -684,7 +684,42 @@ function resetFormState() {
   state.validationIssues = [];
 }
 
+// Mobile "More" menu: a copy of the visible desktop sidebar items, so both
+// navigations always offer the same views with the same permission checks.
+function moreMenuOpen() {
+  return !document.getElementById("moreMenu")?.hidden;
+}
+
+function closeMoreMenu({ focusButton = false } = {}) {
+  const menu = document.getElementById("moreMenu");
+  const button = document.getElementById("moreMenuButton");
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  button?.setAttribute("aria-expanded", "false");
+  if (focusButton) button?.focus();
+}
+
+function openMoreMenu() {
+  const menu = document.getElementById("moreMenu");
+  const list = menu?.querySelector("[data-more-list]");
+  const sidebar = document.querySelector(".staff-sidebar-nav");
+  if (!menu || !list || !sidebar) return;
+  list.replaceChildren();
+  for (const node of sidebar.children) {
+    if (node.hidden) continue;
+    const copy = node.cloneNode(true);
+    copy.querySelectorAll("[hidden]").forEach((element) => element.remove());
+    copy.querySelectorAll("[id]").forEach((element) => element.removeAttribute("id"));
+    copy.removeAttribute("aria-labelledby");
+    list.append(copy);
+  }
+  menu.hidden = false;
+  document.getElementById("moreMenuButton")?.setAttribute("aria-expanded", "true");
+  list.querySelector("button")?.focus();
+}
+
 async function navigate(view, options = {}) {
+  closeMoreMenu();
   elements.userMenu.hidden = true;
   elements.userMenuButton.setAttribute("aria-expanded", "false");
 
@@ -717,7 +752,7 @@ async function navigate(view, options = {}) {
     const { mountFinancial } = await import('./financial.js');
     if (state.view !== "financial") return;
     await mountFinancial(elements.viewRoot, { kind: state.financialKind });
-  } else if (view === "partners" || view === "media") {
+  } else if (view === "partners" || view === "media" || view === "site-content") {
     if (!canManageContent()) {
       showToast("staff.errors.forbidden", "error");
       return;
@@ -3221,6 +3256,17 @@ async function handleAction(button) {
     return;
   }
 
+  if (action === "toggle-more") {
+    if (moreMenuOpen()) closeMoreMenu();
+    else openMoreMenu();
+    return;
+  }
+
+  if (action === "close-more") {
+    closeMoreMenu({ focusButton: true });
+    return;
+  }
+
   if (action === "start-form") {
     resetFormState();
     renderForm(button.dataset.type);
@@ -3353,6 +3399,14 @@ async function handleAction(button) {
 }
 
 function attachEvents() {
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && moreMenuOpen()) closeMoreMenu({ focusButton: true });
+  });
+  // The menu only exists on narrow screens; widening the window closes it.
+  window.matchMedia?.("(min-width: 901px)").addEventListener?.("change", (query) => {
+    if (query.matches) closeMoreMenu();
+  });
+
   document.addEventListener("click", (event) => {
     const languageButton = event.target.closest(".lang-button[data-lang]");
     if (!languageButton || !["form", "preview"].includes(state.view)) return;

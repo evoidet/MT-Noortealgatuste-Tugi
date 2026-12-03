@@ -25,7 +25,7 @@ import {
 import { archiveFingerprint, createDriveArchiveService } from "./drive-archive.js";
 import { assertInvoiceAttachments, createMailService } from "./mail.js";
 import { createGitHubFilePublisher, createGitHubNewsPublisher } from "./github-news.js";
-import { contentRoutes, PARTNERS_FILE } from "./content-routes.js";
+import { contentRoutes, PARTNERS_FILE, SITE_CONTENT_FILE } from "./content-routes.js";
 import { publishedArticlesForReconciliation } from "./news-reconciliation.js";
 import { safeOperationalError } from "./safe-errors.js";
 import { toRepositoryNewsItem } from "./news-publishing.js";
@@ -577,6 +577,9 @@ export function createStaffApp({
   contentFilePublisher = config.environment === "test" && (!config.githubToken || !config.githubRepository)
     ? { write: async () => ({ unchanged: false, commitSha: "test-commit" }) }
     : createGitHubFilePublisher(config, PARTNERS_FILE),
+  siteContentPublisher = config.environment === "test" && (!config.githubToken || !config.githubRepository)
+    ? { write: async () => ({ unchanged: false, commitSha: "test-commit" }) }
+    : createGitHubFilePublisher(config, SITE_CONTENT_FILE),
   contentBlobClient = undefined
 }) {
   const app = express();
@@ -1334,6 +1337,7 @@ export function createStaffApp({
     auth,
     limiter: mutationLimiter,
     filePublisher: contentFilePublisher,
+    siteContentPublisher,
     blobClient: contentBlobClient
   }));
 

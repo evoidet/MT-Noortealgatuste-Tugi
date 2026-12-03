@@ -843,9 +843,12 @@
         </p>
       </div>
 
-      <div class="home-project-grid">
+      <!-- Project archive: status, years and filters come from site-content.js. -->
+      <div class="home-project-filters" role="group" data-project-filters hidden></div>
 
-        <a href="/tunnustusgala.html" class="home-project-card" data-reveal data-tilt>
+      <div class="home-project-grid" data-project-archive>
+
+        <a href="/tunnustusgala.html" class="home-project-card" data-project-slug="tunnustusgala" data-reveal data-tilt>
           <span class="home-project-index">1</span>
           <div class="home-project-orb" aria-hidden="true"></div>
           <span class="home-project-label" data-i18n="home.projects.galaLabel">TUNNUSTUSÜRITUS</span>
@@ -860,7 +863,7 @@
           </span>
         </a>
 
-        <a href="/laager.html" class="home-project-card" data-reveal data-reveal-delay="100" data-tilt>
+        <a href="/laager.html" class="home-project-card" data-project-slug="projektikirjutamise-laager" data-reveal data-reveal-delay="100" data-tilt>
           <span class="home-project-index">2</span>
           <div class="home-project-orb" aria-hidden="true"></div>
           <span class="home-project-label" data-i18n="home.projects.campLabel">PRAKTILINE LAAGER</span>
@@ -875,7 +878,7 @@
           </span>
         </a>
 
-        <a href="/street.html" class="home-project-card" data-reveal data-reveal-delay="200" data-tilt>
+        <a href="/street.html" class="home-project-card" data-project-slug="street-dance-jam" data-reveal data-reveal-delay="200" data-tilt>
           <span class="home-project-index">3</span>
           <div class="home-project-orb" aria-hidden="true"></div>
           <span class="home-project-label" data-i18n="home.projects.streetLabel">TANTSUÜRITUS</span>
@@ -1175,6 +1178,7 @@
 
 <script src="/responsive-images.js"></script>
 <script src="/news-data.js?v=20260727-1"></script>
+<script src="/site-content.js?v=20261203-2"></script>
 <script src="/news-home.js?v=20260727-4"></script>
 <script src="/site-config.js"></script>
 <script src="/script.js?v=20260821-1"></script>
