@@ -62,7 +62,8 @@ const linkInput = z.object({
   targetId: z.string().trim().min(1).max(180),
   displayOrder: z.coerce.number().int().min(0).max(10000).default(100),
   logoSize: z.union([z.enum(["standard", "featured"]), z.literal(""), z.null()]).default(null)
-}).strict().superRefine((link, context) => {
+// Unknown keys (e.g. partnerId echoed back from GET) are dropped, not stored.
+}).strip().superRefine((link, context) => {
   const valid = link.targetType === "project"
     ? projectCode.safeParse(link.targetId).success
     : slug.safeParse(link.targetId).success;

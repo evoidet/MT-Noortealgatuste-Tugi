@@ -84,7 +84,12 @@ export async function newsWorkflowFixture() {
         pathname, size: buffer.length, url: `https://synthetic.private.blob.vercel-storage.com/${pathname}`
       } } : null;
     },
-    async del(pathname) { state.blobs.delete(pathname); }
+    async del(pathname) { state.blobs.delete(pathname); },
+    async put(pathname, buffer, options) {
+      assert.equal(options.access, "private");
+      state.blobs.set(pathname, Buffer.from(buffer));
+      return { pathname, url: `https://synthetic.private.blob.vercel-storage.com/${pathname}` };
+    }
   };
   const ai = createAiAssistant(config, { client: { responses: { async create(input) {
     state.aiCalls++;
@@ -119,6 +124,8 @@ export async function newsWorkflowFixture() {
       originalImage: article.originalImage ? new URL(new URL(article.originalImage).pathname, state.origin).href : "",
       additionalImages: (article.additionalImages || []).map((url) => new URL(new URL(url).pathname, state.origin).href) };
     return githubPublisher.publish(publicArticle, options);
+  }, remove(submissionId, options) {
+    return githubPublisher.remove(submissionId, options);
   } };
   const missingAi = createAiAssistant(config);
   const setStatus = database.setSubmissionStatus.bind(database);
@@ -131,8 +138,8 @@ export async function newsWorkflowFixture() {
     if (state.failResponseReads) failedReadIds.add(input.id);
     return saved;
   };
-  function makeApp() {
-    return createStaffApp({ config, database,
+  function makeApp(overrides = {}) {
+    return createStaffApp({ config, database, contentBlobClient: blobClient, ...overrides,
       aiAssistant: { get available() { return state.aiMode !== "missing"; },
         improve(input) { return (state.aiMode === "missing" ? missingAi : ai).improve(input); },
         prepareNews(input) { return (state.aiMode === "missing" ? missingAi : ai).prepareNews(input); } },
@@ -144,6 +151,6 @@ export async function newsWorkflowFixture() {
       driveArchiveService: { enabled: false }
     }).app;
   }
-  return { app: makeApp(), makeApp, database, reader, engine, config, users, state,
+  return { app: makeApp(), makeApp, database, reader, engine, config, users, state, blobClient,
     close: () => engine.close() };
 }
