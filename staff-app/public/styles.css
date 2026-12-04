@@ -3064,6 +3064,11 @@ body.staff-page .staff-news-preview .news-article-heading h1 {
 .content-site-cover { max-width: 240px; border-radius: 10px; }
 .content-site-gallery { margin-top: 10px; }
 .content-site-gallery summary { cursor: pointer; font-weight: 800; min-height: 44px; display: flex; align-items: center; }
+.content-site-text { margin-top: 10px; }
+.content-site-text summary { cursor: pointer; font-weight: 800; min-height: 44px; display: flex; align-items: center; }
+.content-site-text-language { border: 1px solid rgba(0, 0, 0, 0.12); border-radius: 10px; padding: 10px 12px; margin: 10px 0 0; min-width: 0; }
+.content-site-text-language legend { font-weight: 800; padding: 0 4px; }
+.content-site-text-language textarea { width: 100%; font: inherit; line-height: 1.5; }
 .content-site-gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
 .content-site-photo { display: grid; gap: 4px; font-size: 12px; overflow-wrap: anywhere; cursor: pointer; }
 .content-site-photo img { width: 100%; height: 100px; object-fit: cover; border-radius: 8px; }

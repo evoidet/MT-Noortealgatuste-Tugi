@@ -54,7 +54,12 @@ const server = createServer(async (req, res) => {
       defaults: {
         events: [{ id: 'tunnustusgala-2026', titleKey: '', status: 'completed', albumUrl: '' }],
         projects: [{ slug: 'tunnustusgala', code: 'G01', titleKey: '', status: 'active', years: [2025, 2026] }],
-        articles: [{ id: SUMMARY, published: false, date: '2026-12-03', eventId: 'tunnustusgala-2026', titleKey: '' }]
+        articles: [{ id: SUMMARY, published: false, date: '2026-12-03', eventId: 'tunnustusgala-2026', titleKey: '',
+          codeText: {
+            et: { title: 'Gala toimus', excerpt: 'Lühidalt', content: 'Esimene lõik.\n\nTeine lõik.' },
+            en: { title: 'The gala took place', excerpt: 'In short', content: 'First paragraph.' },
+            ru: { title: 'Гала состоялась', excerpt: 'Кратко', content: 'Первый абзац.' }
+          } }]
       },
       eventStatuses: ['auto', 'upcoming', 'registration_open', 'registration_closed', 'in_progress', 'completed', 'cancelled'],
       publication: { pendingChanges: site.version > 0 && !site.published, lastPublishedAt: null }
@@ -194,6 +199,25 @@ try {
   await page.getByRole('button', { name: 'Avalda veebilehel' }).click();
   await page.getByText('Avaldatud.').waitFor();
   assert.equal(site.published, true);
+
+  // Final article text: prefilled from the code, edited in the admin panel,
+  // saved for all three languages so old and new wording never mix.
+  await page.locator('.content-site-text summary').click();
+  assert.equal(await page.locator('#siteArticle0TextetTitle').inputValue(), 'Gala toimus', 'prefilled from the code');
+  assert.equal(await page.locator('#siteArticle0TextruContent').inputValue(), 'Первый абзац.');
+  assert.ok(await noHorizontalScroll(), 'article text editor fits the mobile width');
+  await page.locator('#siteArticle0TextetContent').fill('Lõplik esimene lõik.\n\nLõplik teine lõik.');
+  await page.screenshot({ path: resolve(output, 'site-article-text-mobile.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Salvesta' }).click();
+  await page.getByText('Salvestatud.').waitFor();
+  assert.deepEqual(site.value.articles[SUMMARY].text, {
+    et: { title: 'Gala toimus', excerpt: 'Lühidalt', content: 'Lõplik esimene lõik.\n\nLõplik teine lõik.' },
+    en: { title: 'The gala took place', excerpt: 'In short', content: 'First paragraph.' },
+    ru: { title: 'Гала состоялась', excerpt: 'Кратко', content: 'Первый абзац.' }
+  });
+  assert.equal(site.published, false, 'the change waits for "Avalda veebilehel"');
+  await page.getByRole('button', { name: 'Avalda veebilehel' }).click();
+  await page.getByText('Avaldatud.').waitFor();
 
   // ---- Tablet (820 px): same menu, laid out in columns ---------------------
   await page.setViewportSize({ width: 820, height: 1180 });

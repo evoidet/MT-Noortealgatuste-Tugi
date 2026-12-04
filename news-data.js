@@ -136,11 +136,38 @@
       item.imageHeight = cover.height || 0;
     }
     if (Array.isArray(change.gallery)) item.gallery = change.gallery.map(mediaPhoto).filter(Boolean);
+    // Text from the admin panel (plain text, escaped when rendered). It replaces
+    // the text in translations.js; a language without its own text uses the
+    // Estonian one, so a changed article never mixes old and new wording.
+    if (change.text && typeof change.text === "object") {
+      const textOverride = {};
+      ["et", "en", "ru"].forEach(function (language) {
+        const entry = change.text[language];
+        if (!entry || typeof entry !== "object") return;
+        const value = {};
+        if (typeof entry.title === "string" && entry.title.trim()) value.title = entry.title;
+        if (typeof entry.excerpt === "string" && entry.excerpt.trim()) value.excerpt = entry.excerpt;
+        if (Array.isArray(entry.content)) {
+          const content = entry.content.filter(function (paragraph) { return typeof paragraph === "string" && paragraph.trim(); });
+          if (content.length) value.content = content;
+        }
+        if (Object.keys(value).length) textOverride[language] = value;
+      });
+      if (textOverride.et) item.textOverride = textOverride;
+    }
   });
+
+  const withTextOverride = function (item) {
+    if (!item.textOverride) return item;
+    const language = windowObject.I18N && typeof windowObject.I18N.getLanguage === "function"
+      ? windowObject.I18N.getLanguage()
+      : "et";
+    return { ...item, ...item.textOverride.et, ...(item.textOverride[language] || {}) };
+  };
 
   windowObject.NEWS_CATEGORIES = categoryLabels;
   windowObject.NEWS_ITEMS = windowObject.I18N
-    ? windowObject.I18N.localizeNewsItems(items).map(function (item) {
+    ? windowObject.I18N.localizeNewsItems(items).map(withTextOverride).map(function (item) {
         return {
           ...item,
           categoryLabel:

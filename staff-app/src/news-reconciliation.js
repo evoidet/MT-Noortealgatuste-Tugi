@@ -17,6 +17,39 @@ export const legacyNewsItems = Object.freeze((window.NEWS_CATALOGUE || window.NE
   eventId: String(item.eventId || "")
 })));
 
+/**
+ * The text of the repository articles in translations.js (et/en/ru), so the
+ * admin panel can start editing from it. Empty when the file is not bundled:
+ * editing still works, only the prefill is missing.
+ * @type {Readonly<Record<string, Record<string, { title: string, excerpt: string, content: string }>>>}
+ */
+export const legacyNewsText = await (async () => {
+  try {
+    /** @type {{ SITE_TRANSLATIONS?: Record<string, Record<string, any>> }} */
+    const translationWindow = {};
+    vm.runInNewContext(await readFile(new URL("../../translations.js", import.meta.url), "utf8"),
+      { window: translationWindow }, { timeout: 1000 });
+    const catalogue = translationWindow.SITE_TRANSLATIONS || {};
+    /** @type {Record<string, Record<string, { title: string, excerpt: string, content: string }>>} */
+    const out = {};
+    for (const item of legacyNewsItems) {
+      for (const language of ["et", "en", "ru"]) {
+        const entry = catalogue[language]?.[`news.items.${item.id}`];
+        if (!entry || typeof entry !== "object") continue;
+        out[item.id] ||= {};
+        out[item.id][language] = {
+          title: String(entry.title || ""),
+          excerpt: String(entry.excerpt || ""),
+          content: (Array.isArray(entry.content) ? entry.content : []).filter((paragraph) => typeof paragraph === "string").join("\n\n")
+        };
+      }
+    }
+    return Object.freeze(out);
+  } catch {
+    return Object.freeze({});
+  }
+})();
+
 export async function publishedArticlesForReconciliation(database, publicSiteOrigin) {
   const submissions = await database.listNewsForReconciliation();
   return Promise.all(submissions.map(async (submission) =>

@@ -102,8 +102,9 @@ export function publicArticles(legacyItems, catalogue, repositoryItems, now = Da
   const byId = new Map();
   for (const item of legacyItems) {
     if (item.published !== true || !isVisible(item, now) || !ARTICLE_ID.test(item.id)) continue;
-    const text = catalogue.et[`news.items.${item.id}`];
-    if (!text?.title) continue;
+    // Admin-panel text (news-data.js textOverride) replaces translations.js.
+    const text = { ...(catalogue.et[`news.items.${item.id}`] || {}), ...(item.textOverride?.et || {}) };
+    if (!text.title) continue;
     byId.set(item.id, { ...item, ...text });
   }
   for (const raw of Array.isArray(repositoryItems) ? repositoryItems : []) {
@@ -174,6 +175,21 @@ export async function loadSiteContentOverrides(projectRoot) {
   return { events: section("events"), projects: section("projects"), articles: section("articles") };
 }
 
+/** The settings without the admin-panel text of unpublished articles. */
+export function withoutDraftText(overrides, draftIds) {
+  const drafts = new Set(draftIds);
+  const articles = {};
+  for (const [id, article] of Object.entries(overrides?.articles || {})) {
+    if (drafts.has(id) && article && typeof article === "object") {
+      const { text: _draftText, ...rest } = article;
+      articles[id] = rest;
+    } else {
+      articles[id] = article;
+    }
+  }
+  return { ...(overrides || {}), articles };
+}
+
 /** Prepends the settings to a deployed script that applies them. */
 export function withSiteContentOverrides(source, overrides) {
   const json = JSON.stringify(overrides || {}).replace(/</g, "\\u003c");
@@ -182,14 +198,16 @@ export function withSiteContentOverrides(source, overrides) {
 
 export async function buildContent(projectRoot, outputDirectory, { now = Date.now() } = {}) {
   const overrides = await loadSiteContentOverrides(projectRoot);
+  const items = loadNewsItems(await readFile(resolve(projectRoot, "news-data.js"), "utf8"), { overrides });
+  const draftIds = items.filter((item) => item.published !== true).map((item) => item.id);
+  // Draft text from the admin panel is not shipped, like draft text in translations.js.
+  const publicOverrides = withoutDraftText(overrides, draftIds);
   for (const name of ["site-content.js", "news-data.js"]) {
     const target = resolve(outputDirectory, name);
-    if (existsSync(target)) await writeFile(target, withSiteContentOverrides(await readFile(target, "utf8"), overrides));
+    if (existsSync(target)) await writeFile(target, withSiteContentOverrides(await readFile(target, "utf8"), publicOverrides));
   }
-  const items = loadNewsItems(await readFile(resolve(projectRoot, "news-data.js"), "utf8"), { overrides });
   const translationsSource = await readFile(resolve(projectRoot, "translations.js"), "utf8");
 
-  const draftIds = items.filter((item) => item.published !== true).map((item) => item.id);
   const publicTranslations = stripNewsEntries(translationsSource, draftIds);
   const catalogue = loadTranslationCatalog(publicTranslations);
   for (const id of draftIds) {

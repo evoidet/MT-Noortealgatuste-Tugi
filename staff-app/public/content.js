@@ -534,8 +534,64 @@ function articleFields(article, index, saved) {
             </label>`).join("")}</div>` : `<p class="content-help">Meediakogus pole veel fotosid.</p>`}
           <p class="content-help">Fotod kuvatakse artikli lõpus meediakogu järjekorras. Alt-tekst ja autor tulevad meediakogust.</p>
         </details>
+        ${articleTextFields(article, index, value)}
       </div>
     </article>`;
+}
+
+const ARTICLE_TEXT_LANGUAGES = [["et", "Eesti keel"], ["en", "Inglise keel"], ["ru", "Vene keel"]];
+
+// The text of a repository article. Prefilled with the saved text, otherwise
+// with the text in the code, so the owner edits instead of retyping.
+function articleTextFields(article, index, value) {
+  const changed = Boolean(value.text && Object.keys(value.text).length);
+  const source = changed ? value.text : (article.codeText || {});
+  return `
+    <details class="content-site-text">
+      <summary>Tekst (eesti, inglise, vene keeles)${changed ? " — muudetud" : ""}</summary>
+      <p class="content-help">Ainult tavaline tekst. Lõigud eralda tühja reaga. Rida, kus on ainult https:// link, kuvatakse nupuna.
+        Kui inglise või vene tekst puudub, näidatakse eestikeelset. Kõigi väljade tühjendamine taastab koodis oleva teksti.
+        Mustandi tekst salvestatakse avaldamisel ka veebilehe (avalikku) repositooriumisse, kuid veebilehel kuvatakse seda alles pärast artikli avaldamist.</p>
+      ${ARTICLE_TEXT_LANGUAGES.map(([language, label]) => {
+        const entry = source[language] || {};
+        const id = `siteArticle${index}Text${language}`;
+        return `
+        <fieldset class="content-site-text-language" data-text-language="${language}">
+          <legend>${esc(label)}</legend>
+          <div class="staff-form-grid">
+            ${textInput(`${id}Title`, "Pealkiri", entry.title || "", { wide: true, max: 200 })}
+            ${textInput(`${id}Excerpt`, "Lühikokkuvõte", entry.excerpt || "", { type: "textarea", wide: true, max: 600 })}
+            <label class="staff-field staff-field--wide" for="${id}Content">
+              <span class="staff-field-label"><span>Sisu</span></span>
+              <textarea id="${id}Content" name="${id}Content" rows="14" maxlength="20000">${esc(entry.content || "")}</textarea>
+            </label>
+          </div>
+        </fieldset>`;
+      }).join("")}
+    </details>`;
+}
+
+const normaliseText = (text) => String(text || "").replace(/\r\n?/g, "\n").split(/\n\s*\n/)
+  .map((paragraph) => paragraph.split("\n").map((line) => line.trim()).filter(Boolean).join(" ")).filter(Boolean).join("\n\n");
+
+// Text is sent only when it differs from the code; then all three languages
+// are sent, so the article never mixes old and new wording.
+function readArticleText(form, article, index) {
+  const text = {};
+  let differs = false;
+  for (const [language] of ARTICLE_TEXT_LANGUAGES) {
+    const id = `siteArticle${index}Text${language}`;
+    const value = {
+      title: form.querySelector(`#${id}Title`)?.value?.trim() ?? "",
+      excerpt: form.querySelector(`#${id}Excerpt`)?.value?.trim() ?? "",
+      content: normaliseText(form.querySelector(`#${id}Content`)?.value)
+    };
+    const code = article.codeText?.[language] || {};
+    if (value.title !== String(code.title || "").trim() || value.excerpt !== String(code.excerpt || "").trim() ||
+      value.content !== normaliseText(code.content)) differs = true;
+    text[language] = value;
+  }
+  return differs ? text : {};
 }
 
 function renderSiteContent() {
@@ -580,11 +636,13 @@ function readSiteContentForm(form) {
   });
   view.site.defaults.articles.forEach((article, index) => {
     const card = form.querySelector(`[data-site-article="${CSS.escape(article.id)}"]`);
+    const text = readArticleText(form, article, index);
     value.articles[article.id] = {
       publication: field(`siteArticle${index}Publication`),
       date: field(`siteArticle${index}Date`),
       coverMediaId: field(`siteArticle${index}Cover`),
-      galleryMediaIds: [...(card?.querySelectorAll("[data-gallery-photo]:checked") || [])].map((input) => input.value)
+      galleryMediaIds: [...(card?.querySelectorAll("[data-gallery-photo]:checked") || [])].map((input) => input.value),
+      ...(Object.keys(text).length ? { text } : {})
     };
   });
   return value;

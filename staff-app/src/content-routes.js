@@ -20,7 +20,7 @@ import {
 import { safeOperationalError } from "./safe-errors.js";
 import { siteEvents, siteProjects } from "./site-content-catalog.js";
 import { DEFAULT_EXPENSE_PROJECTS } from "./expense-policy.js";
-import { legacyNewsSlugs, legacyNewsItems } from "./news-reconciliation.js";
+import { legacyNewsSlugs, legacyNewsItems, legacyNewsText } from "./news-reconciliation.js";
 import {
   SITE_CONTENT_FILE, EVENT_STATUS_VALUES, siteContentPayload, normaliseSiteContent, referencedMediaIds, buildSiteContentFile
 } from "./site-content-settings.js";
@@ -362,7 +362,7 @@ export function contentRoutes({
         events: siteEvents.map((event) => ({ id: event.id, titleKey: event.titleKey, status: event.status, albumUrl: event.albumUrl })),
         projects: siteProjects.filter((project) => project.slug)
           .map((project) => ({ slug: project.slug, code: project.code, titleKey: project.titleKey, status: project.status, years: project.years })),
-        articles: legacyNewsItems.map((item) => ({ ...item, titleKey: `news.items.${item.id}` }))
+        articles: legacyNewsItems.map((item) => ({ ...item, titleKey: `news.items.${item.id}`, codeText: legacyNewsText[item.id] || {} }))
       },
       eventStatuses: EVENT_STATUS_VALUES,
       publication: {

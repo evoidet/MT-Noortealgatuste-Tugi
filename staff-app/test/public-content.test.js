@@ -235,3 +235,75 @@ test("build applies published-site-content.json to pages, translations and the d
   for (const file of ["site-content.js", "news-data.js"]) await copyFile(resolve(root, file), resolve(output, file));
   assert.deepEqual(Array.from((await buildContent(project, output)).draftIds), [SUMMARY_ID]);
 });
+
+test("admin article text: normalised on save, applied per language with Estonian fallback, never shipped for drafts", async (t) => {
+  const { normaliseSiteContent, buildSiteContentFile } = await import("../src/site-content-settings.js");
+  const { withoutDraftText } = await import("../../tools/build-content.mjs");
+  const catalogue = { eventIds: new Set(), projectSlugs: new Set(), articleIds: new Set([SUMMARY_ID]) };
+  const entry = (text) => ({ publication: "", date: "", coverMediaId: "", galleryMediaIds: [], text });
+
+  // Paragraphs: blank lines split, single line breaks join, empty languages are dropped.
+  const saved = normaliseSiteContent({ events: {}, projects: {}, articles: { [SUMMARY_ID]: entry({
+    et: { title: "Uus pealkiri", excerpt: "Kokkuvõte", content: "Esimene\r\nrida\n\n\n  Teine lõik  \n" },
+    en: { title: "", excerpt: "", content: "" },
+    ru: { title: "Новый заголовок", excerpt: "", content: "Абзац" }
+  }) } }, catalogue);
+  assert.deepEqual(saved.issues, []);
+  assert.deepEqual(saved.value.articles[SUMMARY_ID].text, {
+    et: { title: "Uus pealkiri", excerpt: "Kokkuvõte", content: "Esimene rida\n\nTeine lõik" },
+    ru: { title: "Новый заголовок", content: "Абзац" }
+  });
+  const file = JSON.parse(buildSiteContentFile(saved.value, new Map()));
+  assert.deepEqual(file.articles[SUMMARY_ID].text.et.content, ["Esimene rida", "Teine lõik"]);
+
+  // A changed text needs the Estonian title; clearing every field restores the code text.
+  const noTitle = normaliseSiteContent({ events: {}, projects: {}, articles: { [SUMMARY_ID]: entry({ en: { title: "Only English", excerpt: "", content: "" } }) } }, catalogue);
+  assert.equal(noTitle.issues[0].field, `articles.${SUMMARY_ID}.text.et.title`);
+  const cleared = normaliseSiteContent({ events: {}, projects: {}, articles: { [SUMMARY_ID]: entry({ et: { title: "", excerpt: "", content: "" } }) } }, catalogue);
+  assert.deepEqual(cleared.value.articles, {});
+
+  // Site: Russian uses its own fields and the Estonian override for the rest; English falls back to Estonian.
+  const overrides = { articles: { [SUMMARY_ID]: { published: true, ...file.articles[SUMMARY_ID] } } };
+  for (const [language, title, excerpt] of [["ru", "Новый заголовок", "Kokkuvõte"], ["en", "Uus pealkiri", "Kokkuvõte"]]) {
+    const window = {
+      SITE_CONTENT_OVERRIDES: overrides,
+      location: { search: "", hostname: "www.noortetugi.ee", pathname: "/uudised.html" },
+      I18N: { localizeNewsItems: (list) => list.map((item) => ({ ...item, title: "Vana", excerpt: "Vana", content: ["Vana"] })), t: () => "", getLanguage: () => language }
+    };
+    vm.runInNewContext(await read("news-data.js"), { window, URLSearchParams, Date });
+    const item = window.NEWS_ITEMS.find((news) => news.id === SUMMARY_ID);
+    assert.equal(item.title, title);
+    assert.equal(item.excerpt, excerpt);
+    assert.ok(!JSON.stringify(item.content).includes("Vana"), "old text is never mixed in");
+  }
+
+  // Build: published text reaches the article page; draft text never reaches the deployed scripts.
+  const { mkdtemp, mkdir, writeFile, rm, copyFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const project = await mkdtemp(resolve(tmpdir(), "article-text-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const output = resolve(project, "dist");
+  await mkdir(output);
+  for (const name of ["news-data.js", "translations.js", "published-news.json", "uudised.html", "sitemap.xml", "site-content.js"]) {
+    await copyFile(resolve(root, name), resolve(project, name));
+  }
+  const secret = "SALAJANE-MUSTAND-TEKST";
+  const draftText = { et: { title: secret, content: [secret] } };
+  for (const published of [true, false]) {
+    for (const name of ["site-content.js", "news-data.js"]) await copyFile(resolve(root, name), resolve(output, name));
+    await writeFile(resolve(project, "published-site-content.json"), JSON.stringify({
+      version: 1, events: {}, projects: {}, articles: { [SUMMARY_ID]: { ...(published ? { published: true } : {}), text: draftText } }
+    }));
+    await buildContent(project, output, { now: Date.parse("2026-12-11T00:00:00Z") });
+    const deployed = await readFile(resolve(output, "news-data.js"), "utf8");
+    if (published) {
+      assert.match(deployed.split("\n")[0], new RegExp(secret));
+      assert.match(await readFile(resolve(output, "uudised", `${SUMMARY_ID}.html`), "utf8"), new RegExp(`<title>${secret}`));
+    } else {
+      assert.doesNotMatch(deployed, new RegExp(secret), "draft text is not deployed");
+      assert.doesNotMatch(await readFile(resolve(output, "site-content.js"), "utf8"), new RegExp(secret));
+    }
+  }
+  assert.deepEqual(withoutDraftText({ articles: { a: { text: {}, date: "2026-01-01" }, b: { text: { et: {} } } } }, ["a"]),
+    { articles: { a: { date: "2026-01-01" }, b: { text: { et: {} } } } });
+});
