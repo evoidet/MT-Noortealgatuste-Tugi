@@ -120,7 +120,7 @@ This is not a technical blocker for this release.
    Storage → `noortetugi-staff-files` → Connect → `noortetugi`, **Preview only**.
 3. **Preview-only variables:** `SESSION_SECRET` (new random value); `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` of a
    new OAuth client "noortetugi-preview" with redirect URI
-   `https://noortetugi-git-integration-functional-update-1-1-noortetugi.vercel.app/api/staff/auth/google/callback`;
+   `https://noortetugi-git-integration-functional-update-11-noortetugi.vercel.app/api/staff/auth/google/callback`;
    `APP_URL`/`GOOGLE_CALLBACK_URL` = that alias; `ALLOWED_GOOGLE_DOMAIN=noortetugi.ee`;
    `ALLOWED_STAFF_EMAILS` and `ADMIN_EMAILS` = **only the owner** (restricts the Preview admin);
    `STAFF_SMTP_HOST` = the SMTP host name only (no user/password, so nothing can be sent);
@@ -135,7 +135,7 @@ This is not a technical blocker for this release.
    `githubPublishing: disabled` (or `preview-branch`), `driveArchive: disabled`, `aiReceiptExtraction: disabled`.
 
 **Correction:** the branch alias is `noortetugi-git-integration-functional-update-11-noortetugi.vercel.app`
-(Vercel drops the dot in "1.1"; the "-1-1" spelling above was wrong). The variables below use the correct alias.
+(Vercel drops the dot in "1.1"; an earlier version of this report spelled it "-1-1", now corrected). The variables below use the correct alias.
 
 #### 2.2a Status of the setup (2026-12-04)
 
