@@ -171,11 +171,14 @@ test("Preview disables Drive archival unless the owner allows test folders", () 
 
 test("Preview blockers and summary name settings, never values", () => {
   const blocked = loadConfig(productionOverrides({ deploymentEnvironment: "preview" }));
-  assert.deepEqual(previewBlockers(blocked), ["PREVIEW_DATABASE_ISOLATED"]);
-  assert.deepEqual(previewBlockers(loadConfig(productionOverrides({ deploymentEnvironment: "preview", previewDatabaseIsolated: "true" }))), []);
+  assert.deepEqual(previewBlockers(blocked), ["PREVIEW_DATABASE_ISOLATED", "PREVIEW_BLOB_ISOLATED"]);
+  assert.deepEqual(previewBlockers(loadConfig(productionOverrides({ deploymentEnvironment: "preview", previewDatabaseIsolated: "true" }))),
+    ["PREVIEW_BLOB_ISOLATED"], "a separate database alone is not enough while files could reach the production store");
+  assert.deepEqual(previewBlockers(loadConfig(productionOverrides({ deploymentEnvironment: "preview",
+    previewDatabaseIsolated: "true", previewBlobIsolated: "true" }))), []);
   assert.deepEqual(previewBlockers(loadConfig(productionOverrides())), []);
   const summary = deploymentSafetySummary(blocked);
-  assert.deepEqual(summary, { environment: "preview", databaseIsolated: false, mail: "suppressed",
+  assert.deepEqual(summary, { environment: "preview", databaseIsolated: false, blobIsolated: false, mail: "suppressed",
     githubPublishing: "disabled", driveArchive: "disabled", aiReceiptExtraction: "disabled" });
   assert.doesNotMatch(JSON.stringify(summary), /test-|postgresql|password/);
 });
@@ -214,7 +217,11 @@ const fullEnvironment = {
 test("Vercel entry: a Preview without an isolated database answers 503 and never opens the database", async () => {
   const result = await invokeVercelEntry({ ...fullEnvironment, VERCEL_ENV: "preview" });
   assert.equal(result.status, 503);
-  assert.deepEqual(result.body, { error: "PREVIEW_NOT_ISOLATED", reason: "isolation", missing: ["PREVIEW_DATABASE_ISOLATED"] });
+  assert.deepEqual(result.body, { error: "PREVIEW_NOT_ISOLATED", reason: "isolation",
+    missing: ["PREVIEW_DATABASE_ISOLATED", "PREVIEW_BLOB_ISOLATED"] });
+  const databaseOnly = await invokeVercelEntry({ ...fullEnvironment, VERCEL_ENV: "preview", PREVIEW_DATABASE_ISOLATED: "true" });
+  assert.equal(databaseOnly.status, 503, "a separate database alone does not open the Preview");
+  assert.deepEqual(databaseOnly.body.missing, ["PREVIEW_BLOB_ISOLATED"]);
 });
 
 test("Vercel entry: a Preview with incomplete variables stays inert; Production still fails loudly", async () => {

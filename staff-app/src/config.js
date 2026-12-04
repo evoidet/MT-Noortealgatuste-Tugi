@@ -417,6 +417,11 @@ export function loadConfig(overrides = {}) {
     false,
     "PREVIEW_DATABASE_ISOLATED"
   );
+  const previewBlobIsolated = strictBoolean(
+    overrides.previewBlobIsolated ?? process.env.PREVIEW_BLOB_ISOLATED,
+    false,
+    "PREVIEW_BLOB_ISOLATED"
+  );
   const previewMailRedirectValue = String(overrides.previewMailRedirect ?? process.env.PREVIEW_MAIL_REDIRECT ?? "").trim();
   const previewMailRedirect = previewMailRedirectValue
     ? workspaceEmail(previewMailRedirectValue, "PREVIEW_MAIL_REDIRECT", allowedGoogleDomain)
@@ -511,6 +516,7 @@ export function loadConfig(overrides = {}) {
     production,
     deploymentEnvironment,
     previewDatabaseIsolated,
+    previewBlobIsolated,
     previewMailRedirect,
     aiReceiptExtractionEnabled,
     port: integer(overrides.port ?? process.env.PORT, 3100, 1),

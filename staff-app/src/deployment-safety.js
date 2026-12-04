@@ -8,6 +8,7 @@
 //
 //  - database:  the staff API refuses to start unless PREVIEW_DATABASE_ISOLATED=true
 //               (the owner confirms Preview uses its own database, never Production);
+//  - files:     ... and unless PREVIEW_BLOB_ISOLATED=true (its own Blob store);
 //  - e-mail:    nothing is delivered to the real recipients. Messages are redirected
 //               to PREVIEW_MAIL_REDIRECT (one Workspace address) or suppressed;
 //  - GitHub:    publishing to `main` is impossible. Publishing works only when the
@@ -93,7 +94,12 @@ export function previewMailTransport(transport, { redirect = "", logger = consol
  */
 export function previewBlockers(config) {
   if (config?.deploymentEnvironment !== "preview") return [];
-  return config.previewDatabaseIsolated ? [] : ["PREVIEW_DATABASE_ISOLATED"];
+  // Both stores must be confirmed separate from Production: a Preview that
+  // shares the production Blob store could write test files next to real ones.
+  return [
+    ...(config.previewDatabaseIsolated ? [] : ["PREVIEW_DATABASE_ISOLATED"]),
+    ...(config.previewBlobIsolated ? [] : ["PREVIEW_BLOB_ISOLATED"])
+  ];
 }
 
 /** Non-secret description of the deployment safety state (for /health and reports). */
@@ -102,6 +108,7 @@ export function deploymentSafetySummary(config) {
   return Object.freeze({
     environment: config?.deploymentEnvironment ?? "development",
     databaseIsolated: preview ? Boolean(config.previewDatabaseIsolated) : null,
+    blobIsolated: preview ? Boolean(config.previewBlobIsolated) : null,
     mail: preview ? (config.previewMailRedirect ? "redirected" : "suppressed") : "live",
     githubPublishing: githubPublishingAllowed(config) ? (preview ? "preview-branch" : "enabled") : "disabled",
     driveArchive: config?.googleDriveArchiveEnabled ? "enabled" : "disabled",
