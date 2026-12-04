@@ -31,7 +31,7 @@
     "googleapis": "^160.0.0",
     "helmet": "^8.1.0",
     "multer": "^2.0.2",
-    "nodemailer": "^10.1.1",
+    "nodemailer": "^10.1.4",
     "openai": "^6.48.0",
     "pdfkit": "^0.20.2",
     "pg": "^8.23.0",
