@@ -10,12 +10,14 @@ engine (embedded PostgreSQL 17.12, Chromium, real PDF/DOCX generation) with test
 
 ## 0. Verdict
 
-**NOT READY FOR PRODUCTION** (update of 2026-12-04, evening — see section 14 for this round's log)
+**NOT READY FOR PRODUCTION** (final verdict of 2026-12-04, second round — log in section 14)
 
-Code, tests, dependency fixes (now merged into the release branch) and CI are green. Status of the blockers:
+Code, tests, dependencies, CI, GitHub protection and Vercel clean-up are done and green (latest `967e1f6`).
+What remains is **only owner actions** (section 10): blockers 2–4 below and the Hobby plan decision (2.6).
+The Preview checklist (4.4) could therefore not be run yet; it is not claimed. Status of the blockers:
 
-1. ~~A second Vercel project can migrate the production database.~~ **Resolved:** Git disconnected from
-   `noortetugi-site` and `mt-noortealgatuste-tugi` after verifying they have no production dependencies (1.3).
+1. ~~A second Vercel project can migrate the production database.~~ **Resolved:** both redundant projects were
+   disconnected and then **deleted**; their public copies return 404 (1.3).
 2. **A `.env` file is in the public Git history** (added 2026-06-16, removed the next day). Contents not read.
    Rotation needs your Google account and, for the live SMTP password, a production redeploy — exact plan in 7.3.
    **Open — owner action.**
@@ -26,8 +28,8 @@ Code, tests, dependency fixes (now merged into the release branch) and CI are gr
    code guard (`PREVIEW_BLOB_ISOLATED`) keeps the Preview staff API closed until this is done [verified-real: the
    Preview answers 503]. **Open — owner action.**
 
-When 2–4 are done and the Preview checklist (4.4) passes, the verdict becomes **READY WITH CONDITIONS**
-(condition: CI required on `main` after the release).
+When 2–4 are done, the Preview checklist (4.4) passes and the Hobby question (2.6) is decided, the verdict becomes
+**READY WITH CONDITIONS** (conditions: activate Rule B after the release; first real email only after your approval).
 
 Nothing was merged into `main`, deployed to Production, or migrated on the production database; no production
 data, production variable value or repository visibility was changed; no email was sent; no paid service was
@@ -40,7 +42,7 @@ activated. Every change is listed in sections 11 and 14.
 | Item | Finding |
 |---|---|
 | Vercel team | `noortetugi`, **Hobby** plan (free), active, 1 member: `evoidet` (Owner) |
-| Projects | `noortetugi`, `mt-noortealgatuste-tugi`, `noortetugi-site` (this repository) and `vooglin` (vooglin.ee, unrelated, not examined further) |
+| Projects | `noortetugi`, `mt-noortealgatuste-tugi`, `noortetugi-site` (this repository) and `vooglin` (vooglin.ee, unrelated, not examined further). **Since 2026-12-04 only `noortetugi` and `vooglin`** (the two redundant projects were deleted, 1.3) |
 | Domains | `noortetugi.ee`, `vooglin.ee` (third-party registrar/DNS) |
 | Neon | Vercel Marketplace integration, store `noortetugi-staff-db`, plan **Free** (0.5 GB storage and 100 CU-hours per project, up to 100 projects), connected to `noortetugi` **Production only** |
 | Blob | `noortetugi-blob`: private, region `iad1` (US East), 21 files / 7.1 MB, connected to `noortetugi` **Production and Preview**. `noortetugi-staff-files`: private, region `arn1` (Stockholm), empty, not connected to anything |
@@ -75,10 +77,20 @@ release**, plus a confusing failed deployment. Nothing was changed.
 | Staff API on its old deployment | 500 (no configuration) | 500 |
 | Old public copy | `mt-noortealgatuste-tugi.vercel.app` serves the site as of 2026-09-08 (200, indexable) | `noortetugi-site.vercel.app` serves the site as of 2026-09-20 (200, indexable) |
 
-Result: `link: none` on both; `noortetugi` still linked to `main`. The projects, their old deployments and
-settings remain (reconnecting is possible). **Proposal (needs approval):** delete both projects, or at least
-remove `noortetugi-site`'s `STORAGE_DATABASE_URL_UNPOOLED`; their outdated public copies are duplicate content
-for search engines and an unmaintained copy of `/admin`.
+Result: `link: none` on both; `noortetugi` still linked to `main`.
+
+**Deleted (owner-approved, 2026-12-04, second round):**
+- Re-checked immediately before deletion: no Git link, no custom domain, no env variables except
+  `noortetugi-site`'s copy of the production database URL (production keeps its own), no storage or
+  integrations, no data. The deployments dated 2026-12-04 15:08 on both projects were **Preview** builds of our
+  pushed branches (made before the disconnect at 18:55); production-only variables are not available to Preview
+  builds and their logs show no migration step — the production database was not touched [verified-real].
+- Backups (configuration only, no secret values): project settings, env variable names/targets and the list of the
+  last 20 deployments of each project, saved in WSL under `~/vercel-audit/backups/`. The code they served is in Git.
+- Deleted `mt-noortealgatuste-tugi` (`prj_wb4rUITSHRS3yMiaSWntzsxh0VNs`) and `noortetugi-site`
+  (`prj_sQIvT5tAqtHzpyAfTeRU9UNokSLJ`). Team projects now: `noortetugi`, `vooglin`.
+- Verified: `mt-noortealgatuste-tugi.vercel.app`, `noortetugi-site.vercel.app` and their deployment URLs now return
+  **404 `DEPLOYMENT_NOT_FOUND`**; www.noortetugi.ee 200 and staff health ok [verified-real].
 
 ### 1.4 Preview environment of `noortetugi` today (names only, values not read)
 
@@ -107,9 +119,7 @@ authenticated request [verified-real]: `/api/staff/health` and `/api/staff/sessi
 | GitHub Actions CI | free for public repositories | €0 |
 | OpenAI for Preview | optional, pay-per-use | cents; only if you enable it |
 
-**Plan note:** Vercel's Hobby plan is intended for personal, non-commercial use. Please check whether an
-association's website fits Vercel's current Hobby terms; if not, Pro is a recurring per-member monthly cost.
-This is not a technical blocker for this release.
+**Plan note:** see the Hobby compliance review in 2.6 (to be decided before the Production deployment).
 
 ### 2.2 Exact setup (project `noortetugi`, **Preview scope only**; nothing in Production changes)
 
@@ -166,8 +176,9 @@ Variables added — **Preview, only for branch `integration/functional-update-1.
 Not set (deliberately): `GITHUB_BRANCH` (publishing disabled), `PREVIEW_MAIL_REDIRECT` (all mail suppressed),
 `GOOGLE_DRIVE_ARCHIVE_ENABLED`, `AI_RECEIPT_EXTRACTION_ENABLED`, `OPENAI_API_KEY`, `PREVIEW_BLOB_ISOLATED` (until
 the Blob swap is verified). The Neon integration also added its standard `STORAGE_*` connection variables (Preview
-only). **Decision for you:** the owner address is used for allow-list, admin and sender; tell me if another
-address should be used.
+only). **Decision (2026-12-04):** keep the owner address for allow-list, admin and sender. It is a mailbox
+of the association's Google Workspace domain (`noortetugi.ee`, mail handled by Google); your control of it is
+proven the moment you sign in to the Preview with it, because only that Google account can pass the allow-list.
 
 ### 2.4 Owner actions for the Preview — exact steps
 
@@ -213,6 +224,39 @@ suppresses every message and records it as `previewSuppressed` [verified-local, 
 Preview SMTP host is `smtp.invalid` with a placeholder password, so delivery is impossible even if suppression failed.
 After you confirm one test mailbox: `PREVIEW_MAIL_REDIRECT=<that address>` plus SMTP user/password for Preview;
 every message then goes only to that mailbox, subject prefixed `[PREVIEW]`, original recipients listed in a header.
+
+### 2.6 Vercel Hobby plan compliance review (requested before the Production approval)
+
+Sources read on 2026-12-04: Vercel Terms of Service (last updated 2026-10-19), Acceptable Use Policy (2026-04-21),
+Fair Use Guidelines (2026-11-12), Hobby plan documentation (2026-11-12), pricing page. This is a reading of the
+terms, not legal advice.
+
+| Question | Finding |
+|---|---|
+| What Hobby allows | Terms §4: *"You shall only use the Services under a Hobby plan for your personal or non-commercial use."* |
+| Is "commercial" defined? | **No** — not in the Terms, AUP, Fair Use Guidelines or plan pages |
+| Non-profits mentioned? | **No** — no rule, exception or non-profit programme |
+| Other relevant terms | §2: licence is "for your internal business or personal purposes"; §12 forbids reselling the service to third parties; §4: Vercel may disable Hobby deployments "with or without notice at our sole discretion" |
+| Usage vs. Hobby limits | 1 M function invocations, 4 h active CPU per month; Blob 1 GB storage, 10 GB transfer (we use 7.1 MB); 1 developer seat (we have 1). Current use is far below the limits |
+| Cheapest compliant alternative | **Pro: USD 20 per month** for one developer seat (includes USD 20 usage credit); viewer seats free |
+
+**Assessment:**
+- The public website of a registered non-profit association, with no advertising or sales, plausibly fits
+  "non-commercial".
+- The staff tool (expense reports, invoices and quotes for the association's own operations) is internal
+  administration, not a commercial service to third parties. However, it does issue invoices, and Vercel can
+  interpret "commercial" at its discretion.
+- **Risk:** low likelihood but high impact. Vercel can pause or disable Hobby deployments without notice, which
+  would take down the website and the finance tool at once.
+
+**Options (your decision; nothing changed):**
+- (a) Stay on Hobby and ask Vercel support in writing whether a registered non-profit's site plus internal
+  admin tool qualifies. €0. Do this before the Production deployment, if you want certainty.
+- (b) Move the team to Pro before the release. About USD 20 per month, recurring. This removes the question and
+  adds support.
+- (c) Stay on Hobby without asking. €0, but the risk above remains.
+
+**Recommendation:** (a). Vercel's written answer then decides between staying on Hobby and moving to (b).
 
 ## 3. Database migrations
 
@@ -326,14 +370,17 @@ Owner steps (admin panel only):
 | Dependabot alerts | **Enabled** in this phase | — |
 | Dependabot security updates | **Enabled** in this phase | Opens PRs against `main`; never auto-merged (auto-merge is off) |
 | Secret scanning + push protection | Enabled; 0 open alerts | Keep |
-| `main` protection | **Prepared, disabled**: ruleset A "main: no force-push or deletion" (no bypass); ruleset B "main: pull request and CI" (required checks `checks` and `postgres`, merge commits only, 0 approvals because you are the only maintainer, bypass: repository admin) | A: **not activated, per your instruction** — explained in 7.1a. Activate B once CI is green on `main`. B's admin bypass keeps admin-panel publishing to `main` working **only if** the publishing token belongs to the admin account. |
-| Dependabot PRs | #1–#8 opened against `main`, almost all caused by the stale `staff-app/package-lock.json` (last changed 2026-09-09; not used by the build, Vercel or CI, which use the root lock) | Proposal: delete that stale lock in the release branch and close #1–#8 (superseded). Needs your OK; nothing done |
+| `main` protection | **Prepared, disabled**: ruleset A "main: no force-push or deletion" (no bypass); ruleset B "main: pull request and CI" (required checks `checks` and `postgres`, merge commits only, 0 approvals because you are the only maintainer, bypass: repository admin) | A: **ACTIVE since 2026-12-04** (owner-approved; 7.1a). B: disabled until after the release. Activate B once CI is green on `main`. B's admin bypass keeps admin-panel publishing to `main` working **only if** the publishing token belongs to the admin account. |
+| Dependabot PRs | #1–#8 opened against `main`, almost all caused by the stale `staff-app/package-lock.json` (last changed 2026-09-09; not used by the build, Vercel or CI, which use the root lock) | **Done 2026-12-04 (owner-approved):** verified that npm (workspace mode), Vercel (`npm run build`, default install) and CI (`npm ci` at the root) never read it; a clean install from the root lock does not recreate it. Removed in `967e1f6`; full regression + CI run 47412703581 green. Each PR's target version verified as already present (equal or newer) in the release lock, then #1–#8 closed with an explanatory comment. The 51 open alerts belong to `main` (39 on the deleted lock, 12 on the old root lock) and close when the release is merged |
 | CI | Added `.github/workflows/ci.yml`: lint, typecheck, unit tests, build; PostgreSQL 17 job with both database tests; separate `audit` job. No secrets, read-only token | — |
 | Auto-merge | Disabled | Keep |
 | Tokens | Admin publishing uses `GITHUB_TOKEN` (Production) | Fine-grained token, this repository only, Contents read/write, ≤ 1 year; separate read-only token for Preview |
 | Vercel GitHub App | Not visible to my token | GitHub → Settings → Applications → Vercel → "Only select repositories" |
 
-### 7.1a Rule A — exact configuration, purpose, consequences (not activated)
+### 7.1a Rule A — exact configuration, purpose, consequences (**activated 2026-12-04**, owner-approved)
+
+Verified after activation [verified-real]: enforcement `active`, bypass actors 0, rules `deletion`,
+`non_fast_forward`; Rule B (`28757175`) still `disabled`.
 
 **Configuration** (ruleset id `28757174`, https://github.com/evoidet/MT-Noortealgatuste-Tugi/settings/rules/28757174):
 
@@ -343,7 +390,7 @@ Owner steps (admin panel only):
 | Target | the default branch (`main`) only; other branches are unaffected |
 | Rules | **Restrict deletions** (`deletion`) and **Block force pushes** (`non_fast_forward`) — nothing else |
 | Bypass list | empty (applies to everyone, including you as admin) |
-| Enforcement | **Disabled** (exists, has no effect) |
+| Enforcement | **Active** (was disabled until 2026-12-04) |
 
 **Purpose:** `main` is what Vercel deploys to www.noortetugi.ee. The rule makes it impossible — by mistake, a
 compromised token or a misbehaving tool — to delete `main` or rewrite its history (force-push), which would
@@ -363,8 +410,7 @@ the GitHub Contents API with ordinary `PUT` commits — never a force update or 
   in the link above; fully reversible). It costs €0 and works on the Free plan only while the repository is public
   (7.2).
 
-**Recommendation:** activate it whenever you are comfortable; it has no effect on day-to-day work. Waiting for
-your go-ahead.
+To switch it off temporarily: open the link above → Enforcement status → Disabled → Save.
 
 ### 7.2 Making the repository private
 
@@ -449,7 +495,7 @@ merge in section 8.
 
 ## 8. Regression results
 
-| Check | Release branch before merge | Dependency branch | **Release branch after merge (`ca0ef08`)** |
+| Check | Release branch before merge | Dependency branch | **Release branch, latest (`967e1f6`: merge + stale lock removed, clean install)** |
 |---|---|---|---|
 | Unit tests | 434 / 434 | 434 / 434 | **434 / 434** (incl. new Blob-guard cases) |
 | Browser suites | 16 / 16 | 16 / 16 | **16 / 16** |
@@ -457,10 +503,10 @@ merge in section 8.
 | Typecheck, lint, production build | pass | pass | **pass**; no secrets in `dist` |
 | Security tests (permissions, Preview guards, forged numbers, private files, draft text) | pass | pass | **pass** |
 | `npm audit` | 15 (pre-existing) | **0** | **0** (incl. dev) |
-| GitHub Actions CI | [verified-real] run 47359855689: `checks` ✓, `postgres` ✓, `audit` ✗ (pre-existing) | [verified-real] run 47359860012: all ✓ | **[verified-real] run 47405707519: `checks` ✓, `postgres` ✓, `audit` ✓** |
+| GitHub Actions CI | [verified-real] run 47359855689: `checks` ✓, `postgres` ✓, `audit` ✗ (pre-existing) | [verified-real] run 47359860012: all ✓ | **[verified-real] run 47405707519 (`ca0ef08`) and run 47412703581 (`967e1f6`): `checks` ✓, `postgres` ✓, `audit` ✓** |
 | Migrations on real Neon | — | — | **[verified-real] 001→019 applied on the new empty Preview database; `db-check` ok** |
-| Live Preview fail-closed | [verified-real] 503 | — | **[verified-real] 503 `PREVIEW_NOT_ISOLATED` (missing OAuth/token/Blob), 302 to SSO without login** |
-| Preview integration tests | [blocked] | [blocked] | [blocked: section 2.4] |
+| Live Preview fail-closed | [verified-real] 503 | — | **[verified-real] 503 `PREVIEW_NOT_ISOLATED` (missing OAuth/token/Blob) on `dpl_B5kjPmmypLJcKmbMUhLsTkrZX5Kg` (`967e1f6`), 302 to SSO without login** |
+| Preview checklist 4.4 | [blocked] | [blocked] | **not run — blocked: owner actions 2.4 A–C not yet done** (no OAuth client/token variables present; Blob connections unchanged — checked 2026-12-04) |
 
 Real services verified in this phase: Vercel API (read-only), Vercel Preview behaviour, GitHub API, GitHub Actions
 CI (both test databases on a real PostgreSQL 17 service) and the GitHub settings listed in section 11, public DNS/HTTPS. Everything else is local.
@@ -468,7 +514,7 @@ CI (both test databases on a real PostgreSQL 17 service) and the GitHub settings
 ## 9. Production release checklist (only after explicit approval)
 
 1. **Preconditions:** blockers 2–4 resolved (1 done); Preview checklist 4.4 passed; dependency branch merged
-   (done); CI green (green on `ca0ef08`).
+   (done); CI green (green on `967e1f6`); Hobby plan decision taken (2.6).
 2. **Database backup:** Neon → branch `pre-fu-1.1-YYYYMMDD-HHMM` from production; note the time.
 3. **Code recovery point:** note the current Production deployment of `noortetugi` (aliased to www) for Instant
    Rollback; `main` = `fcc0315`.
@@ -485,35 +531,36 @@ CI (both test databases on a real PostgreSQL 17 service) and the GitHub settings
 9. **Financial verification:** the first real Kuluaruanne/Arve after release reaches finance@, Egor, Mihhail and
    the applicant confirmation; numbers continue the existing sequences.
 10. **Monitoring (48 h):** Vercel logs of `api/index.js`, `/api/staff/health`, admin audit log `*_FAILED` events.
-11. **Afterwards:** activate ruleset B (and A, if not activated before — 7.1a).
+11. **Afterwards:** activate ruleset B (A is active since 2026-12-04).
 12. **Preview clean-up:** delete the `noortetugi-preview` Neon store, the Preview OAuth client and the read-only
     token; remove the branch-scoped Preview variables.
 
-## 10. Owner actions and decisions (as of 2026-12-04)
+## 10. Manual actions required from you (as of 2026-12-04, second round)
 
-Owner actions (blocking):
-1. Create the Preview Google OAuth client — 2.4 A.
-2. Create the read-only GitHub token — 2.4 B.
-3. Move the Blob connections — 2.4 C (then I verify and set `PREVIEW_BLOB_ISOLATED`).
-4. Rotate the `.env` credentials — 7.3.
-5. Provide a dedicated test mailbox when you want email delivery tested (email stays disabled until then).
+Blocking (I cannot do these — they need your Google or GitHub login, or there is no API):
+1. **Preview Google OAuth client** — 2.4 A (Google Cloud Console + Vercel env, branch-scoped, Sensitive).
+2. **Read-only GitHub token** — 2.4 B.
+3. **Blob connections** — 2.4 C. Then tell me; I verify, set `PREVIEW_BLOB_ISOLATED`, redeploy and run checklist 4.4.
+4. **Rotate the `.env` credentials** — 7.3. Then tell me "rotated" (no values).
+5. **Hobby plan decision** — 2.6 (recommended: ask Vercel support; or move to Pro). Needed before the Production
+   approval, as you asked.
 
-Decisions needing your approval (not blocking the Preview):
-6. Activate Rule A (7.1a); Rule B after the release.
-7. Delete the stale `staff-app/package-lock.json` and close Dependabot PRs #1–#8 (7.1).
-8. Delete the two disconnected Vercel projects (or protect their public `*.vercel.app` copies) — 1.3.
-9. Owner address used for the Preview allow-list/admin/sender — keep or change (2.2a).
-10. Repository visibility/plan (7.2), Vercel Hobby terms (2.1 note), EU region for production Blob (7.5) — later.
-11. Gala materials and publication via the admin panel (section 6).
-12. **Separate explicit approval** before merging into `main`, deploying to Production and running production
-    migrations.
+Not blocking:
+6. Test mailbox: only when you want email testing; outgoing email stays disabled until you explicitly approve it.
+7. Gala materials and publication via the admin panel (section 6).
+8. Deferred by you: repository visibility (7.2), EU region for production Blob (7.5).
+9. **Separate explicit approval** before merging into `main`, deploying to Production and running production
+   migrations.
+
+Decisions taken on 2026-12-04 (done, see section 14): Rule A active (B after release); stale lock removed and
+Dependabot PRs closed; redundant projects deleted; your address kept for Preview sign-in/admin.
 
 ## 11. Changes made in this phase
 
 | Change | Where | Reversible |
 |---|---|---|
 | Dependabot alerts + security updates enabled | GitHub settings (authorised) | yes |
-| Rulesets A and B created **disabled** | GitHub settings (prepared as requested) | yes (delete) |
+| Rulesets A and B created disabled; **A activated 2026-12-04** | GitHub settings (owner-approved) | yes (disable/delete) |
 | CI workflow | release branch | yes |
 | Admin-editable article text; upgrade migration test | release branch | yes |
 | Dependency fixes | branch `security/dependency-updates`, **merged into the release branch 2026-12-04** | yes (revert merge) |
@@ -544,7 +591,7 @@ report is now `FUNCTIONAL-UPDATE-1.1-RELEASE-READINESS.md`; the next functional 
 4. Digital signatures are checked structurally only.
 5. The manual-fill Kuluaruanne template contains the alias `egor@noortetugi.ee` (owner-provided, unchanged).
 6. Production Blob files are stored in the US region (7.5).
-7. The two disconnected Vercel projects still publicly serve outdated copies of the site on `*.vercel.app` (1.3).
+7. Vercel Hobby terms do not define "non-commercial"; plan decision pending (2.6).
 
 ## 14. Action log — 2026-12-04 (owner approvals of the same day)
 
@@ -568,3 +615,43 @@ migration, no repository visibility change, no paid service, no email.
 
 Not done (needs you): OAuth client, read-only token, Blob move (2.4); `.env` rotation (7.3); test mailbox; the
 decisions in section 10.
+
+## 15. Action log — 2026-12-04, second round (owner decisions 1–6 of the same day)
+
+| # | Action | Result / verification |
+|---|---|---|
+| 1 | **Rule A activated** (`28757174`) | enforcement `active`, no bypass, rules `deletion` + `non_fast_forward`; Rule B still disabled until after the release [verified-real] |
+| 2 | Verified nothing uses `staff-app/package-lock.json` (npm workspace; Vercel and CI install at the root; no `.npmrc`; clean `npm ci` does not recreate it), then **removed it** (`967e1f6`) | full regression green (below) |
+| 3 | Verified each Dependabot PR #1–#8 is already fixed in the release lock (undici 6.29.2, multer 2.5.0, body-parser 2.4.0, nodemailer 10.6.3, cross-spawn 7.1.2, qs 6.17.1, ip-address 10.7.7, zod 4.6.7), then **closed all eight** with an explanatory comment | 0 open PRs |
+| 4 | Re-verified the two redundant projects, **saved configuration backups** (no secret values), **deleted both** | old URLs 404 `DEPLOYMENT_NOT_FOUND`; www 200, health ok [verified-real] |
+| 5 | Kept your address for Preview sign-in/admin; outgoing email left disabled | unchanged |
+| 6 | **Vercel Hobby compliance review** | section 2.6; your decision needed before Production approval |
+| 7 | Repository visibility and EU Blob migration | deferred, as you decided |
+
+**Regression after all changes (`967e1f6`, clean install from the root lock):** unit tests 434/434, browser
+suites 16/16, PostgreSQL 17 upgrade 5/5 and concurrency 6/6, typecheck pass, lint pass, production build pass,
+`npm audit` 0 (production and dev), no secrets in `dist`, CI run 47412703581 (`checks`, `postgres`, `audit`) green.
+Preview `dpl_B5kjPmmypLJcKmbMUhLsTkrZX5Kg` correctly refuses the staff API (503 `PREVIEW_NOT_ISOLATED`) and requires
+Vercel login (302) [verified-real].
+
+**Preview test results:** checklist 4.4 **not run** — owner actions 2.4 A–C are not done yet (checked: no
+`GOOGLE_CLIENT_ID` / `GITHUB_TOKEN` Preview variables; `noortetugi-blob` still connected to Production + Preview;
+`noortetugi-staff-files` unconnected). No result is claimed.
+
+**Production untouched** [verified-real]: `main` = `fcc0315`; www 200 and `/api/staff/health` ok; no Production
+deployment, migration or variable change; no paid service; no email.
+
+### 15.1 Security findings — summary
+
+| Finding | Severity | Status |
+|---|---|---|
+| `.env` (105 bytes) in public history since 2026-06-16 | High until rotated | **Open — owner rotation (7.3)** |
+| Preview had access to production Blob | High (isolation) | Mitigated by fail-closed guard; **open — owner Blob move (2.4 C)** |
+| Second/third Vercel project could migrate production DB; outdated public copies incl. `/admin` | Medium | **Resolved** — projects deleted |
+| 15 npm advisories (1 critical, Windows-only) | Medium/low in practice | **Resolved** — 0 advisories on the release branch |
+| 51 Dependabot alerts on `main` | — | Superseded by the release branch; close when it is merged |
+| `main` could be force-pushed or deleted | Medium | **Resolved** — Rule A active |
+| No required CI on `main` | Low | Rule B prepared; activate after the release |
+| Production Blob in US region | Data-protection consideration | Deferred by you (7.5) |
+| Hobby "non-commercial" ambiguity: Vercel may disable deployments | Availability risk | Decision pending (2.6) |
+| Secrets in tracked files / build output / GitHub secret scanning | — | None found (7.3); `dist` clean; 0 secret-scanning alerts |
