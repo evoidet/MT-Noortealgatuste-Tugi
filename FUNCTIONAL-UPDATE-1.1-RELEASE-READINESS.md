@@ -315,12 +315,12 @@ lint, build — all pass. Proposal: merge it into the release branch before rele
 | Typecheck, lint, production build | pass | pass |
 | Security tests (unit suite: permissions, Preview guards, forged numbers, private files, draft text) | pass | pass |
 | `npm audit --omit=dev` | 15 (pre-existing) | **0** |
-| GitHub Actions CI | __CI_RELEASE__ | __CI_DEPS__ |
+| GitHub Actions CI | [verified-real] run 47359855689 (`6391c2e`): `checks` ✓, `postgres` ✓ (PostgreSQL 17), `audit` ✗ (the 15 pre-existing advisories — expected until the dependency branch is merged) | [verified-real] run 47359860012 (`1117e00`): `checks` ✓, `postgres` ✓, `audit` ✓ |
 | Live Preview fail-closed | [verified-real] 503 `PREVIEW_NOT_ISOLATED`, SSO-protected | — |
 | Preview integration tests | [blocked] | [blocked] |
 
-Real services verified in this phase: Vercel API (read-only), Vercel Preview behaviour, GitHub API and the GitHub
-settings listed in section 11, public DNS/HTTPS. Everything else is local.
+Real services verified in this phase: Vercel API (read-only), Vercel Preview behaviour, GitHub API, GitHub Actions
+CI (both test databases on a real PostgreSQL 17 service) and the GitHub settings listed in section 11, public DNS/HTTPS. Everything else is local.
 
 ## 9. Production release checklist (only after explicit approval)
 
