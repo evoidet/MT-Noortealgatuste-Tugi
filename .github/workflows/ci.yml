@@ -1,0 +1,80 @@
+# Continuous integration. Uses no secrets and never touches Vercel, Neon,
+# Blob, SMTP or Google: only synthetic data and a throwaway PostgreSQL.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      - "dependabot/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Syntax checks and lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Production build (no VERCEL_ENV, so no database steps)
+        run: node tools/build-vercel.mjs
+
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Production dependency audit (high and critical)
+        run: npm audit --omit=dev --audit-level=high
+
+  postgres:
+    name: postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: finance_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Second empty database for the upgrade test
+        run: PGPASSWORD=test psql -h localhost -U test -d finance_test -c "CREATE DATABASE upgrade_test"
+      - name: Numbering, concurrency and migrations (empty database)
+        env:
+          TEST_POSTGRES_URL: postgresql://test:test@localhost:5432/finance_test
+        run: node --test staff-app/test/finance-concurrency.postgres.mjs
+      - name: Upgrade from the production schema (014) with synthetic data
+        env:
+          TEST_UPGRADE_POSTGRES_URL: postgresql://test:test@localhost:5432/upgrade_test
+        run: node --test staff-app/test/migration-upgrade.postgres.mjs
