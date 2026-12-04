@@ -10,28 +10,28 @@ engine (embedded PostgreSQL 17.12, Chromium, real PDF/DOCX generation) with test
 
 ## 0. Verdict
 
-**NOT READY FOR PRODUCTION**
+**NOT READY FOR PRODUCTION** (update of 2026-12-04, evening — see section 14 for this round's log)
 
-The code, the tests and the dependency fixes are ready. Four blockers remain, all outside the code:
+Code, tests, dependency fixes (now merged into the release branch) and CI are green. Status of the blockers:
 
-1. **A second Vercel project can migrate the production database.** `noortetugi-site` has a production
-   `STORAGE_DATABASE_URL_UNPOOLED`; its last build got as far as "migration checksums are current" before failing
-   on an unrelated step. A merge to `main` would make it apply migrations 015–019 to that database outside the
-   controlled release (section 1.3).
-2. **A `.env` file is in the public Git history** (added 2026-06-16, removed the next day). Its contents were not
-   read; it must be treated as exposed and its credentials rotated (section 7.3).
-3. **The isolated Preview does not exist yet.** It needs resources and Preview-only settings that require your
-   approval (section 2). Until then no real integration can be tested, and none is claimed (section 4).
-4. **Preview currently shares the production Blob store token** (`BLOB_READ_WRITE_TOKEN` targets Production and
-   Preview). It is inert today only because the code refuses to start the staff API on a non-isolated Preview
-   [verified-real], but it has to be separated before Preview testing.
+1. ~~A second Vercel project can migrate the production database.~~ **Resolved:** Git disconnected from
+   `noortetugi-site` and `mt-noortealgatuste-tugi` after verifying they have no production dependencies (1.3).
+2. **A `.env` file is in the public Git history** (added 2026-06-16, removed the next day). Contents not read.
+   Rotation needs your Google account and, for the live SMTP password, a production redeploy — exact plan in 7.3.
+   **Open — owner action.**
+3. **Isolated Preview:** database **done and verified on Neon** (migrations 001→019 applied to the new empty
+   Preview database [verified-real]); Preview variables set. Still missing: the Preview Google OAuth client and a
+   read-only GitHub token (owner, 2.4). **Open — owner action.**
+4. **Preview still has the production Blob token.** Needs a two-click dashboard change (2.4, no public API). A new
+   code guard (`PREVIEW_BLOB_ISOLATED`) keeps the Preview staff API closed until this is done [verified-real: the
+   Preview answers 503]. **Open — owner action.**
 
-When 1–4 are done and the Preview checklist (section 4.4) passes, the verdict becomes **READY WITH CONDITIONS**
-(conditions: dependency branch merged, CI required on `main`).
+When 2–4 are done and the Preview checklist (4.4) passes, the verdict becomes **READY WITH CONDITIONS**
+(condition: CI required on `main` after the release).
 
-Nothing was merged, deployed to Production, or migrated on the production database; no production data,
-production variable or repository visibility was changed; no email was sent; no resource was created; no cost was
-incurred. Changes made with your authorisation are listed in section 11.
+Nothing was merged into `main`, deployed to Production, or migrated on the production database; no production
+data, production variable value or repository visibility was changed; no email was sent; no paid service was
+activated. Every change is listed in sections 11 and 14.
 
 ## 1. Infrastructure audit [verified-real, read-only Vercel and GitHub APIs]
 
@@ -64,16 +64,28 @@ likely the production database. The migration runner takes an advisory lock and 
 so the risk is not corruption but **an uncontrolled second writer applying the schema change apart from the real
 release**, plus a confusing failed deployment. Nothing was changed.
 
-**Owner action (before the merge):** `noortetugi-site` → Settings → Git → Disconnect (and optionally delete its
-`STORAGE_DATABASE_URL_UNPOOLED`); `mt-noortealgatuste-tugi` → Settings → Git → Disconnect. Both only serve
-`*.vercel.app` addresses, so the public site is not affected. Disconnecting also cuts build usage by two thirds.
+**Done (owner-approved, 2026-12-04):** dependency check first, then Git disconnected from both projects.
+
+| Check | mt-noortealgatuste-tugi | noortetugi-site |
+|---|---|---|
+| Custom domains | none (only `*.vercel.app`) | none |
+| Cron jobs, deploy hooks, team webhooks, analytics | none | none |
+| Integrations / storage connected | none | none (one manual DB variable) |
+| Referenced by code or config | no | no |
+| Staff API on its old deployment | 500 (no configuration) | 500 |
+| Old public copy | `mt-noortealgatuste-tugi.vercel.app` serves the site as of 2026-09-08 (200, indexable) | `noortetugi-site.vercel.app` serves the site as of 2026-09-20 (200, indexable) |
+
+Result: `link: none` on both; `noortetugi` still linked to `main`. The projects, their old deployments and
+settings remain (reconnecting is possible). **Proposal (needs approval):** delete both projects, or at least
+remove `noortetugi-site`'s `STORAGE_DATABASE_URL_UNPOOLED`; their outdated public copies are duplicate content
+for search engines and an unmaintained copy of `/admin`.
 
 ### 1.4 Preview environment of `noortetugi` today (names only, values not read)
 
 | Variable | Targets | Assessment |
 |---|---|---|
 | `BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID`, `BLOB_WEBHOOK_PUBLIC_KEY` | Production **+ Preview** | Production store shared with Preview — must be separated (blocker 4) |
-| `STORAGE_DATABASE_URL` | Preview (own entry) | Unknown target, set manually. Replace with the new Preview database |
+| `STORAGE_DATABASE_URL` | Preview (own entry) | Unknown target, set manually. **Deleted 2026-12-04**; replaced by the Neon Preview store's variables (2.2) |
 | `FINANCE_NOTIFICATION_EMAIL` | Preview (own entry) | Covered by the Preview mail redirect/suppression |
 | `GOOGLE_DRIVE_INVOICE_FOLDER_ID` | all | Inert: Drive archiving is off on Preview |
 | `PUBLIC_SITE_ORIGIN`, `REIMBURSEMENT_RECIPIENTS` | all | `REIMBURSEMENT_RECIPIENTS` names real staff; on Preview mail never reaches them (redirect/suppress) |
@@ -83,7 +95,7 @@ The live Preview (`noortetugi-7klifsbyz-noortetugi.vercel.app`, commit `af0c69b`
 authenticated request [verified-real]: `/api/staff/health` and `/api/staff/session` → **503
 `PREVIEW_NOT_ISOLATED`**; `/` → 200. Without Vercel login every path redirects to Vercel SSO.
 
-## 2. Isolated Preview environment [blocked: needs approval]
+## 2. Isolated Preview environment [approved 2026-12-04; database done, OAuth/token/Blob pending owner]
 
 ### 2.1 Costs (checked before creating anything)
 
@@ -122,13 +134,83 @@ This is not a technical blocker for this release.
 5. `/api/staff/health` must report `environment: preview`, `databaseIsolated: true`, `mail: suppressed`,
    `githubPublishing: disabled` (or `preview-branch`), `driveArchive: disabled`, `aiReceiptExtraction: disabled`.
 
-With your approval I can do steps 1, 2, 4, 5 and the non-secret parts of 3 through the Vercel CLI/API; the OAuth
-client (Google Cloud) and the GitHub token are yours to create.
+**Correction:** the branch alias is `noortetugi-git-integration-functional-update-11-noortetugi.vercel.app`
+(Vercel drops the dot in "1.1"; the "-1-1" spelling above was wrong). The variables below use the correct alias.
 
-### 2.3 Email testing configuration
+#### 2.2a Status of the setup (2026-12-04)
 
-External delivery stays **disabled**: without `PREVIEW_MAIL_REDIRECT` the Preview suppresses every message and
-records it as `previewSuppressed`; without SMTP credentials it could not send anyway [verified-local, 13 tests].
+| Step | Status |
+|---|---|
+| 1. Database | **Done.** Old Preview `STORAGE_DATABASE_URL` (id `vTG6cc0fpngcDQoN`) deleted. Neon **Free** store `noortetugi-preview` (`store_aGNQM69kzmeTbOMf`, Frankfurt `fra1`, Neon Auth off) created and connected to `noortetugi` for **Preview only**, prefix `STORAGE`. Production stays on `noortetugi-staff-db` (Production only). Isolation proven: the Preview build applied migrations **001→019** to it, which is only possible on an empty database (production is at 014) [verified-real] |
+| 2. Blob | **Owner action** — Vercel has no public API to change a Blob store's project connections (2.4 C). Until then the new guard `PREVIEW_BLOB_ISOLATED` (unset) keeps the Preview staff API closed |
+| 3. Variables | **Done except the two secrets you create** (OAuth client, GitHub token: 2.4 A, B). See table below |
+| 4. Isolation flag | **Done:** `PREVIEW_DATABASE_ISOLATED=true`, `PREVIEW_RUN_MIGRATIONS=true` |
+| 5. Health check | Current Preview (`dpl_jtsh9i4LdUS8gxzH9Nw11PHBHS3X`, commit `ca0ef08`): **503 `PREVIEW_NOT_ISOLATED`** because the OAuth client, token and Blob flag are still missing — expected and safe [verified-real]. Without Vercel login: 302 to Vercel SSO |
+
+Variables added — **Preview, only for branch `integration/functional-update-1.1`, all stored as Sensitive**
+(other Preview branches don't get them, so they stay closed):
+
+| Variable | Value | Why |
+|---|---|---|
+| `PREVIEW_DATABASE_ISOLATED`, `PREVIEW_RUN_MIGRATIONS` | `true` | after the database isolation was verified |
+| `APP_URL` | branch alias | |
+| `GOOGLE_CALLBACK_URL` | alias + `/api/staff/auth/google/callback` | |
+| `ALLOWED_GOOGLE_DOMAIN` | `noortetugi.ee` | |
+| `ALLOWED_STAFF_EMAILS`, `ADMIN_EMAILS` | the owner's address only | restricts Preview access to you |
+| `STAFF_MAIL_FROM`, `STAFF_SMTP_USER` | the owner's address | required by the app's startup validation |
+| `STAFF_SMTP_HOST` | `smtp.invalid` | reserved non-existent domain: nothing can be delivered |
+| `STAFF_SMTP_PASSWORD` | a placeholder, not a real password | required by validation; useless for sending |
+| `GITHUB_REPOSITORY` | `evoidet/MT-Noortealgatuste-Tugi` | |
+| `SESSION_SECRET` | new random value, generated and piped straight into Vercel, never displayed | |
+
+Not set (deliberately): `GITHUB_BRANCH` (publishing disabled), `PREVIEW_MAIL_REDIRECT` (all mail suppressed),
+`GOOGLE_DRIVE_ARCHIVE_ENABLED`, `AI_RECEIPT_EXTRACTION_ENABLED`, `OPENAI_API_KEY`, `PREVIEW_BLOB_ISOLATED` (until
+the Blob swap is verified). The Neon integration also added its standard `STORAGE_*` connection variables (Preview
+only). **Decision for you:** the owner address is used for allow-list, admin and sender; tell me if another
+address should be used.
+
+### 2.4 Owner actions for the Preview — exact steps
+
+**A. Preview Google OAuth client** (free)
+1. Open https://console.cloud.google.com/apis/credentials and select the **same Google Cloud project** that holds
+   the production login client (so the OAuth consent screen is shared; the user type "Internal" keeps it to
+   noortetugi.ee accounts).
+2. **+ Create credentials → OAuth client ID** → Application type **Web application**, name `noortetugi-preview`.
+3. Authorised JavaScript origins: `https://noortetugi-git-integration-functional-update-11-noortetugi.vercel.app`
+4. Authorised redirect URIs:
+   `https://noortetugi-git-integration-functional-update-11-noortetugi.vercel.app/api/staff/auth/google/callback`
+5. **Create**; keep the dialog open. Do **not** touch the production client.
+6. Open https://vercel.com/noortetugi/noortetugi/settings/environment-variables → **Add**:
+   `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`; Environment: **Preview** only, then **Select a custom Preview
+   branch** → `integration/functional-update-1.1`; tick **Sensitive**; Save.
+   Delete the client later with one click when the release is done.
+
+**B. Read-only GitHub token** (free)
+1. Open https://github.com/settings/personal-access-tokens/new (fine-grained token).
+2. Name `noortetugi-preview-readonly`; Expiration **30 days**; Resource owner `evoidet`.
+3. Repository access: **Only select repositories** → `MT-Noortealgatuste-Tugi`.
+4. Permissions → Repository permissions: **Contents: Read-only** (Metadata: Read-only is added automatically).
+   Nothing else.
+5. Generate; add it in Vercel as `GITHUB_TOKEN` exactly as in A.6 (Preview, branch-scoped, Sensitive).
+   With this token and no `GITHUB_BRANCH`, the Preview can read news content but cannot publish anything.
+
+**C. Blob separation** (free; no API exists for this, so it is a dashboard step)
+1. Open https://vercel.com/noortetugi/~/stores → `noortetugi-blob` → **Projects** → on `noortetugi` choose
+   edit/… and keep **only Production** ticked (untick Preview; also Development if ticked). Production is unchanged.
+2. Back in Stores → `noortetugi-staff-files` (empty, private) → **Connect Project** → `noortetugi`, environments
+   **Preview only**, keep the default prefix (`BLOB`).
+3. Tell me; I will verify through the API that Preview now points only at `noortetugi-staff-files` and Production
+   only at `noortetugi-blob`, then set `PREVIEW_BLOB_ISOLATED=true` (branch-scoped) and redeploy the Preview.
+   *Note:* the region of `noortetugi-staff-files` is Stockholm (arn1), production Blob is in the US (iad1); see 13.
+
+When A–C are done I redeploy the Preview, confirm `/api/staff/health` reports isolated database, isolated Blob,
+mail suppressed and publishing disabled, and run checklist 4.4 with synthetic data.
+
+### 2.5 Email testing configuration
+
+External delivery stays **disabled** (your instruction, 2026-12-04): without `PREVIEW_MAIL_REDIRECT` the Preview
+suppresses every message and records it as `previewSuppressed` [verified-local, 13 tests]; in addition the
+Preview SMTP host is `smtp.invalid` with a placeholder password, so delivery is impossible even if suppression failed.
 After you confirm one test mailbox: `PREVIEW_MAIL_REDIRECT=<that address>` plus SMTP user/password for Preview;
 every message then goes only to that mailbox, subject prefixed `[PREVIEW]`, original recipients listed in a header.
 
@@ -244,11 +326,45 @@ Owner steps (admin panel only):
 | Dependabot alerts | **Enabled** in this phase | — |
 | Dependabot security updates | **Enabled** in this phase | Opens PRs against `main`; never auto-merged (auto-merge is off) |
 | Secret scanning + push protection | Enabled; 0 open alerts | Keep |
-| `main` protection | **Prepared, disabled**: ruleset A "main: no force-push or deletion" (no bypass); ruleset B "main: pull request and CI" (required checks `checks` and `postgres`, merge commits only, 0 approvals because you are the only maintainer, bypass: repository admin) | Activate A now (no side effects). Activate B once CI is green on `main`. B's admin bypass keeps admin-panel publishing to `main` working **only if** the publishing token belongs to the admin account. |
+| `main` protection | **Prepared, disabled**: ruleset A "main: no force-push or deletion" (no bypass); ruleset B "main: pull request and CI" (required checks `checks` and `postgres`, merge commits only, 0 approvals because you are the only maintainer, bypass: repository admin) | A: **not activated, per your instruction** — explained in 7.1a. Activate B once CI is green on `main`. B's admin bypass keeps admin-panel publishing to `main` working **only if** the publishing token belongs to the admin account. |
+| Dependabot PRs | #1–#8 opened against `main`, almost all caused by the stale `staff-app/package-lock.json` (last changed 2026-09-09; not used by the build, Vercel or CI, which use the root lock) | Proposal: delete that stale lock in the release branch and close #1–#8 (superseded). Needs your OK; nothing done |
 | CI | Added `.github/workflows/ci.yml`: lint, typecheck, unit tests, build; PostgreSQL 17 job with both database tests; separate `audit` job. No secrets, read-only token | — |
 | Auto-merge | Disabled | Keep |
 | Tokens | Admin publishing uses `GITHUB_TOKEN` (Production) | Fine-grained token, this repository only, Contents read/write, ≤ 1 year; separate read-only token for Preview |
 | Vercel GitHub App | Not visible to my token | GitHub → Settings → Applications → Vercel → "Only select repositories" |
+
+### 7.1a Rule A — exact configuration, purpose, consequences (not activated)
+
+**Configuration** (ruleset id `28757174`, https://github.com/evoidet/MT-Noortealgatuste-Tugi/settings/rules/28757174):
+
+| Setting | Value |
+|---|---|
+| Name | `main: no force-push or deletion` |
+| Target | the default branch (`main`) only; other branches are unaffected |
+| Rules | **Restrict deletions** (`deletion`) and **Block force pushes** (`non_fast_forward`) — nothing else |
+| Bypass list | empty (applies to everyone, including you as admin) |
+| Enforcement | **Disabled** (exists, has no effect) |
+
+**Purpose:** `main` is what Vercel deploys to www.noortetugi.ee. The rule makes it impossible — by mistake, a
+compromised token or a misbehaving tool — to delete `main` or rewrite its history (force-push), which would
+otherwise silently change or remove the production code and the published content history.
+
+**What keeps working unchanged:** normal pushes and merges into `main`; pull requests; Dependabot; the Vercel
+integration; **admin-panel news/content publishing** (verified in code: `staff-app/src/github-news.js` writes through
+the GitHub Contents API with ordinary `PUT` commits — never a force update or ref rewrite); reverting commits.
+
+**What it prevents (potential consequences):**
+- No `git push --force` and no `git reset` + push on `main`. Undoing a release must be done with a **revert
+  commit** or Vercel **Instant Rollback** (both already the plan in section 12).
+- Deleting `main` is impossible (as intended).
+- Purging the old `.env` from history (optional, 7.3) needs a force-push: you would temporarily disable the rule
+  for that one operation and re-enable it.
+- Because the bypass list is empty, even you cannot override it without first switching enforcement off (one click
+  in the link above; fully reversible). It costs €0 and works on the Free plan only while the repository is public
+  (7.2).
+
+**Recommendation:** activate it whenever you are comfortable; it has no effect on day-to-day work. Waiting for
+your go-ahead.
 
 ### 7.2 Making the repository private
 
@@ -269,6 +385,31 @@ Full scan of all 183 commits on all branches (pattern types and paths only; no v
   held as exposed — rotate the Gmail/SMTP app password and any other secret that existed on 2026-06-16 (a
   production variable change: yours to do). Rewriting history needs a force-push to `main` and does not undo the
   exposure; it is no substitute for rotation.
+
+**Rotation without breaking services (owner steps; I must not read the file, so I cannot do or check this):**
+
+What I could verify without reading values: the current Production `STAFF_SMTP_PASSWORD` in Vercel was created
+2026-08-31 and last changed 2026-09-04 — **after** the `.env` was committed. So the live SMTP password was most
+likely already replaced, and the old one may simply still be valid at Google.
+
+1. See what the file contained: open https://github.com/evoidet/MT-Noortealgatuste-Tugi/blob/00cb785/.env yourself
+   (it is 105 bytes — probably an SMTP user + app password). Do not paste it anywhere.
+2. If it is a Google **app password**: sign in as the account it belongs to →
+   https://myaccount.google.com/apppasswords. Revoking an app password affects only clients using *that* password.
+   - Any app password created on or before 2026-06-17 that is **not** the one in Vercel today → **revoke it**.
+     Production is unaffected (it uses the newer one).
+   - If you are not sure which one Production uses, do the safe swap instead: create a new app password →
+     update the Production variable `STAFF_SMTP_PASSWORD` in
+     https://vercel.com/noortetugi/noortetugi/settings/environment-variables (Production, Sensitive) → it takes effect
+     with the **next Production deployment** (best: together with this release, which needs your approval anyway)
+     → after that deployment send one real Kuluaruanne/Arve test → then revoke the old app passwords.
+3. **Do not change the Google account password** as the "rotation": that revokes *all* app passwords at once
+   and would stop production email until the variable is updated and redeployed.
+4. If the file held anything else (e.g. an API key), rotate it at its provider the same way: new key → update the
+   Production variable → next deployment → revoke the old key.
+5. Tell me "rotated" (no values); I mark blocker 2 resolved. Optional afterwards: purge the file from history
+   (needs a temporary force-push, see 7.1a) — this does not undo the exposure, so it is cosmetic.
+
 - The same commit added 668 `node_modules` files (removed later; history bloat only).
 - No private keys, API tokens, Blob tokens or database URLs with passwords in any tracked file (hits were
   documentation in `node_modules/dotenv` and dummy test keys).
@@ -296,7 +437,8 @@ Fix: same-major updates of the direct dependencies (nodemailer 10.6.3, multer 2.
 overrides for exact pins inside dependencies (`@vercel/cli-config` → zod ^4.6.7, `googleapis-common` → gaxios
 ^7.3.1, which drops rimraf/glob/minimatch). No `npm audit fix --force`. Result: `npm audit` **0 vulnerabilities**
 (including dev). Full regression on that branch: unit 434/434, browser 16/16, PostgreSQL 5/5 + 6/6, typecheck,
-lint, build — all pass. Proposal: merge it into the release branch before release (awaiting your OK).
+lint, build — all pass. **Merged into the release branch on 2026-12-04 (your approval)**; full re-run after the
+merge in section 8.
 
 ### 7.5 Data protection notes
 
@@ -307,25 +449,26 @@ lint, build — all pass. Proposal: merge it into the release branch before rele
 
 ## 8. Regression results
 
-| Check | Release branch | Dependency branch |
-|---|---|---|
-| Unit tests | 434 / 434 | 434 / 434 |
-| Browser suites | 16 / 16 | 16 / 16 |
-| PostgreSQL 17.12: upgrade / concurrency | 5 / 5, 6 / 6 | 5 / 5, 6 / 6 |
-| Typecheck, lint, production build | pass | pass |
-| Security tests (unit suite: permissions, Preview guards, forged numbers, private files, draft text) | pass | pass |
-| `npm audit --omit=dev` | 15 (pre-existing) | **0** |
-| GitHub Actions CI | [verified-real] run 47359855689 (`6391c2e`): `checks` ✓, `postgres` ✓ (PostgreSQL 17), `audit` ✗ (the 15 pre-existing advisories — expected until the dependency branch is merged) | [verified-real] run 47359860012 (`1117e00`): `checks` ✓, `postgres` ✓, `audit` ✓ |
-| Live Preview fail-closed | [verified-real] 503 `PREVIEW_NOT_ISOLATED`, SSO-protected | — |
-| Preview integration tests | [blocked] | [blocked] |
+| Check | Release branch before merge | Dependency branch | **Release branch after merge (`ca0ef08`)** |
+|---|---|---|---|
+| Unit tests | 434 / 434 | 434 / 434 | **434 / 434** (incl. new Blob-guard cases) |
+| Browser suites | 16 / 16 | 16 / 16 | **16 / 16** |
+| PostgreSQL 17.12: upgrade / concurrency | 5 / 5, 6 / 6 | 5 / 5, 6 / 6 | **5 / 5, 6 / 6** |
+| Typecheck, lint, production build | pass | pass | **pass**; no secrets in `dist` |
+| Security tests (permissions, Preview guards, forged numbers, private files, draft text) | pass | pass | **pass** |
+| `npm audit` | 15 (pre-existing) | **0** | **0** (incl. dev) |
+| GitHub Actions CI | [verified-real] run 47359855689: `checks` ✓, `postgres` ✓, `audit` ✗ (pre-existing) | [verified-real] run 47359860012: all ✓ | **[verified-real] run 47405707519: `checks` ✓, `postgres` ✓, `audit` ✓** |
+| Migrations on real Neon | — | — | **[verified-real] 001→019 applied on the new empty Preview database; `db-check` ok** |
+| Live Preview fail-closed | [verified-real] 503 | — | **[verified-real] 503 `PREVIEW_NOT_ISOLATED` (missing OAuth/token/Blob), 302 to SSO without login** |
+| Preview integration tests | [blocked] | [blocked] | [blocked: section 2.4] |
 
 Real services verified in this phase: Vercel API (read-only), Vercel Preview behaviour, GitHub API, GitHub Actions
 CI (both test databases on a real PostgreSQL 17 service) and the GitHub settings listed in section 11, public DNS/HTTPS. Everything else is local.
 
 ## 9. Production release checklist (only after explicit approval)
 
-1. **Preconditions:** blockers 1–4 resolved; Preview checklist 4.4 passed; dependency branch merged into the
-   release branch; CI green.
+1. **Preconditions:** blockers 2–4 resolved (1 done); Preview checklist 4.4 passed; dependency branch merged
+   (done); CI green (green on `ca0ef08`).
 2. **Database backup:** Neon → branch `pre-fu-1.1-YYYYMMDD-HHMM` from production; note the time.
 3. **Code recovery point:** note the current Production deployment of `noortetugi` (aliased to www) for Instant
    Rollback; `main` = `fcc0315`.
@@ -342,20 +485,28 @@ CI (both test databases on a real PostgreSQL 17 service) and the GitHub settings
 9. **Financial verification:** the first real Kuluaruanne/Arve after release reaches finance@, Egor, Mihhail and
    the applicant confirmation; numbers continue the existing sequences.
 10. **Monitoring (48 h):** Vercel logs of `api/index.js`, `/api/staff/health`, admin audit log `*_FAILED` events.
-11. **Afterwards:** activate ruleset B (ruleset A can be activated right away).
+11. **Afterwards:** activate ruleset B (and A, if not activated before — 7.1a).
+12. **Preview clean-up:** delete the `noortetugi-preview` Neon store, the Preview OAuth client and the read-only
+    token; remove the branch-scoped Preview variables.
 
-## 10. Owner actions required
+## 10. Owner actions and decisions (as of 2026-12-04)
 
-1. **Approve** (or do yourself) the zero-cost Preview setup in 2.2 — I will then run the Vercel parts.
-2. Create the Preview Google OAuth client and a Preview GitHub token.
-3. Confirm the Preview test mailbox when you want email delivery tested (until then email stays disabled).
-4. Disconnect Git from `noortetugi-site` and `mt-noortealgatuste-tugi` (1.3).
-5. Rotate the credentials possibly contained in the 2026-06-16 `.env` (7.3).
-6. Approve merging `security/dependency-updates` into the release branch.
-7. Activate ruleset A now and ruleset B after the release (7.1); decide on repository visibility/plan (7.2) and the
-   Vercel plan (2.1 note).
-8. Gala: final materials and publication through the admin panel when ready (section 6).
-9. Explicit approval before merge, Production deployment and production migrations.
+Owner actions (blocking):
+1. Create the Preview Google OAuth client — 2.4 A.
+2. Create the read-only GitHub token — 2.4 B.
+3. Move the Blob connections — 2.4 C (then I verify and set `PREVIEW_BLOB_ISOLATED`).
+4. Rotate the `.env` credentials — 7.3.
+5. Provide a dedicated test mailbox when you want email delivery tested (email stays disabled until then).
+
+Decisions needing your approval (not blocking the Preview):
+6. Activate Rule A (7.1a); Rule B after the release.
+7. Delete the stale `staff-app/package-lock.json` and close Dependabot PRs #1–#8 (7.1).
+8. Delete the two disconnected Vercel projects (or protect their public `*.vercel.app` copies) — 1.3.
+9. Owner address used for the Preview allow-list/admin/sender — keep or change (2.2a).
+10. Repository visibility/plan (7.2), Vercel Hobby terms (2.1 note), EU region for production Blob (7.5) — later.
+11. Gala materials and publication via the admin panel (section 6).
+12. **Separate explicit approval** before merging into `main`, deploying to Production and running production
+    migrations.
 
 ## 11. Changes made in this phase
 
@@ -365,7 +516,8 @@ CI (both test databases on a real PostgreSQL 17 service) and the GitHub settings
 | Rulesets A and B created **disabled** | GitHub settings (prepared as requested) | yes (delete) |
 | CI workflow | release branch | yes |
 | Admin-editable article text; upgrade migration test | release branch | yes |
-| Dependency fixes | branch `security/dependency-updates` (not merged) | yes |
+| Dependency fixes | branch `security/dependency-updates`, **merged into the release branch 2026-12-04** | yes (revert merge) |
+| Further changes on 2026-12-04 | see section 14 | |
 | Readiness report renamed 1.2 → **1.1** | release branch | — |
 | Vercel CLI device login (owner-approved); read-only API calls | WSL | `vercel logout` |
 
@@ -385,9 +537,34 @@ report is now `FUNCTIONAL-UPDATE-1.1-RELEASE-READINESS.md`; the next functional 
 
 ## 13. Remaining limitations
 
-1. No real integration verified end-to-end on Preview (blocked on section 10).
-2. Migrations verified on PostgreSQL 17, not on Neon; production data not inspected.
+1. No real integration verified end-to-end on Preview (blocked on section 2.4).
+2. Migrations verified on PostgreSQL 17 and on an empty Neon database (001→019); the 014→019 upgrade path is
+   verified only with synthetic data; production data not inspected.
 3. News publishing requires OpenAI; the "AI not configured" toast is misleading (UX decision pending).
 4. Digital signatures are checked structurally only.
 5. The manual-fill Kuluaruanne template contains the alias `egor@noortetugi.ee` (owner-provided, unchanged).
 6. Production Blob files are stored in the US region (7.5).
+7. The two disconnected Vercel projects still publicly serve outdated copies of the site on `*.vercel.app` (1.3).
+
+## 14. Action log — 2026-12-04 (owner approvals of the same day)
+
+| # | Action | Approval | Result / verification |
+|---|---|---|---|
+| 1 | Deleted Preview-only `STORAGE_DATABASE_URL` (unknown target) | zero-cost Preview setup (item 1) | Production variables untouched |
+| 2 | Created Neon **Free** store `noortetugi-preview` (fra1), connected to `noortetugi` **Preview only**, prefix `STORAGE` | item 1 (€0, no paid service) | Preview build applied migrations 001→019 = empty, separate database [verified-real] |
+| 3 | Added 13 Preview variables scoped to branch `integration/functional-update-1.1`, all Sensitive (2.2a) | item 1 | Session secret generated and piped, never displayed |
+| 4 | Code: new fail-closed guard `PREVIEW_BLOB_ISOLATED` (commit `4934667`) + tests | item 1 (strict isolation) | Preview staff API stays 503 until Blob is separated [verified-real] |
+| 5 | Verified `mt-noortealgatuste-tugi` and `noortetugi-site` have no production dependencies, then disconnected Git from both | item 3 | `link: none`; `noortetugi` still linked to `main`; www unaffected |
+| 6 | Merged `security/dependency-updates` (`1117e00`) into the release branch | item 4 | Full re-run: unit 434/434, browser 16/16, PostgreSQL 5/5 + 6/6, typecheck, lint, build, audit 0, CI run 47405707519 all green |
+| 7 | Pushed the release branch (Preview deployment `dpl_jtsh9i4LdUS8gxzH9Nw11PHBHS3X`) | item 4 | Preview only |
+| 8 | Rule A: explained (7.1a), **not activated** | item 5 | Still disabled |
+| 9 | Email: nothing enabled; Preview SMTP host `smtp.invalid` | item 6 | No message can leave the Preview |
+
+Checks after all actions [verified-real]: `main` = `fcc0315` (unchanged); latest Production deployment still
+`dpl_25Tmk2FRraraB9BSFkREMbBYaAdv` (2026-11-15); `https://www.noortetugi.ee/api/staff/health` →
+`{"ok":true,"database":"ok"}`; all 51 Production variable entries unchanged (key/target/updated-time snapshot
+compared before and after; no values read). No merge into `main`, no Production deployment, no production
+migration, no repository visibility change, no paid service, no email.
+
+Not done (needs you): OAuth client, read-only token, Blob move (2.4); `.env` rotation (7.3); test mailbox; the
+decisions in section 10.
